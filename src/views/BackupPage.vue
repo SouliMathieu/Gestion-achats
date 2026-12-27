@@ -62,6 +62,24 @@
         </ion-card-content>
       </ion-card>
 
+      <ion-card>
+        <ion-card-header>
+          <ion-card-title>Sauvegarde chiffrée · Google Drive</ion-card-title>
+          <ion-card-subtitle>Conservez une copie hors de cet appareil, sans synchroniser vos données.</ion-card-subtitle>
+        </ion-card-header>
+        <ion-card-content>
+          <p>Le fichier est chiffré avant de quitter l'application. Choisissez un mot de passe unique d’au moins 12 caractères. Conservez-le en lieu sûr : sans lui, la restauration est impossible.</p>
+          <div class="password-fields">
+            <label>Mot de passe<input v-model="exportPassword" type="password" autocomplete="new-password" :disabled="busy"></label>
+            <label>Confirmation<input v-model="exportConfirmation" type="password" autocomplete="new-password" :disabled="busy"></label>
+          </div>
+          <ion-button expand="block" :disabled="busy || exportPassword.length < 12 || exportPassword !== exportConfirmation" @click="exportProtected(false)">Enregistrer la copie protégée</ion-button>
+          <ion-button v-if="isAndroid" expand="block" fill="outline" :disabled="busy || exportPassword.length < 12 || exportPassword !== exportConfirmation" @click="exportProtected(true)">Envoyer vers Google Drive</ion-button>
+          <p>{{ isAndroid ? 'Sélectionnez Google Drive dans les options de partage, puis confirmez l’envoi dans Drive.' : 'Déposez ensuite le fichier téléchargé dans Google Drive.' }} Vérifiez sa présence dans Drive. L'envoi n'est pas automatique ; les copies locales existantes restent non chiffrées.</p>
+          <p>Utilisez deux dossiers Drive distincts (Téléphone et Ordinateur).</p>
+        </ion-card-content>
+      </ion-card>
+
       <ion-card ref="restoreCard">
         <ion-card-header>
           <ion-card-title>Restaurer une sauvegarde</ion-card-title>
@@ -74,6 +92,11 @@
             <ion-icon slot="start" :icon="cloudUploadOutline"></ion-icon>
             Choisir un fichier de sauvegarde
           </ion-button>
+          <div v-if="protectedPending" class="password-fields">
+            <label>Mot de passe de la sauvegarde<input v-model="restorePassword" type="password" autocomplete="off" :disabled="busy" @keyup.enter="unlockProtected"></label>
+            <ion-button expand="block" :disabled="busy || !restorePassword" @click="unlockProtected">Déchiffrer et vérifier</ion-button>
+            <ion-button fill="clear" :disabled="busy" @click="protectedPending = null; restorePassword = ''">Annuler</ion-button>
+          </div>
           <div v-if="pending" class="ion-margin-top">
             <ion-item lines="none">
               <ion-icon slot="start" :icon="shieldCheckmarkOutline" color="success"></ion-icon>
@@ -146,9 +169,15 @@ import {
   refreshOutline, informationCircleOutline
 } from 'ionicons/icons';
 import { backupService, externalBackupTime, type BackupDocument, type BackupValidation } from '@/services/backup.service';
+import { encryptBackup, decryptBackup, isProtectedBackup, MAX_PROTECTED_BYTES } from '@/services/protected-backup';
+import { saveDocument } from '@/services/document-export';
 import { hasExternalBackup, type ExternalBackupStatus, type ExternalBackupFile } from '@/services/external-backup';
 
 const busy = ref(false);
+const exportPassword = ref('');
+const exportConfirmation = ref('');
+const restorePassword = ref('');
+const protectedPending = ref<unknown>(null);
 const isAndroid = hasExternalBackup();
 const externalStatus = ref<ExternalBackupStatus | null>(null);
 const externalFiles = ref<ExternalBackupFile[]>([]);
@@ -185,7 +214,7 @@ const refreshExternal = async () => {
 
 const previewExternal = async (id: string) => {
   busy.value = true;
-  pending.value = null;
+  pending.value = null; protectedPending.value = null; restorePassword.value = '';
   try {
     pending.value = await backupService.readExternalBackup(id);
     await nextTick();
@@ -245,6 +274,37 @@ const createAndExport = async () => {
   } finally { await refreshExternal(); busy.value = false; }
 };
 
+const exportProtected = async (share: boolean) => {
+  if (busy.value || exportPassword.value.length < 12 || exportPassword.value !== exportConfirmation.value) return;
+  busy.value = true;
+  const password = exportPassword.value;
+  exportPassword.value = ''; exportConfirmation.value = '';
+  try {
+    const doc = await backupService.createBackup();
+    const content = await encryptBackup(doc, password);
+    // Verify the encrypted envelope by decrypting and validating it before export.
+    await backupService.validateBackup(await decryptBackup(JSON.parse(content), password));
+    const name = 'afriki-protege-' + (isAndroid ? 'telephone-' : 'ordinateur-') + new Date().toISOString().replace(/[:.]/g,'-') + '.json';
+    const result = await saveDocument(name, 'application/json', new TextEncoder().encode(content), share);
+    if (result === 'shared') await notify('Partage ouvert. Confirmez l’envoi dans Drive et vérifiez le fichier.', 'warning');
+    else if (result === 'saved') await notify('Copie protégée enregistrée et relue.');
+    else if (result === 'downloaded') await notify('Téléchargement lancé. Déposez le fichier dans Drive.');
+    else await notify('Export annulé.', 'warning');
+  } catch (error) { await notify(error instanceof Error ? error.message : 'Export protégé impossible.', 'danger'); }
+  finally { busy.value = false; }
+};
+const unlockProtected = async () => {
+  if (busy.value || !protectedPending.value || !restorePassword.value) return;
+  busy.value = true;
+  const password = restorePassword.value;
+  restorePassword.value = '';
+  try {
+    pending.value = await backupService.validateBackup(await decryptBackup(protectedPending.value, password));
+    protectedPending.value = null;
+    await notify('Fichier déchiffré et vérifié. Contrôlez les quantités.');
+  } catch (error) { await notify(error instanceof Error ? error.message : 'Déchiffrement impossible.', 'danger'); }
+  finally { busy.value = false; }
+};
 const chooseFile = () => fileInput.value?.click();
 
 const onFileSelected = async (event: Event) => {
@@ -255,7 +315,15 @@ const onFileSelected = async (event: Event) => {
   busy.value = true;
   pending.value = null;
   try {
-    pending.value = await backupService.importFile(file);
+    protectedPending.value = null; restorePassword.value = '';
+    if (file.size > MAX_PROTECTED_BYTES) throw new Error('Fichier trop volumineux.');
+    const parsed = JSON.parse(await file.text());
+    if (isProtectedBackup(parsed)) {
+      protectedPending.value = parsed;
+      return;
+    }
+    if (file.size > 50 * 1024 * 1024) throw new Error('Le fichier dépasse 50 Mo.');
+    pending.value = await backupService.validateBackup(parsed);
     await notify('Fichier valide. Vérifiez les quantités avant de restaurer.', 'success');
   } catch (error) {
     await notify(error instanceof Error ? error.message : 'Fichier de sauvegarde invalide.', 'danger');
@@ -326,4 +394,5 @@ onIonViewWillEnter(async () => { await loadSnapshots(); await refreshExternal();
 
 <style scoped>
 .file-input { display: none; }
+.password-fields{display:grid;gap:10px;margin:12px 0}.password-fields label{display:grid;gap:6px;font-weight:600}.password-fields input{width:100%;min-height:44px;border:1px solid var(--ion-color-medium);border-radius:8px;background:var(--ion-background-color,#fff);color:var(--ion-text-color,#111);padding:10px}
 </style>

@@ -51,7 +51,18 @@
           <strong>{{ filteredCommandes.length }} commande(s) active(s)</strong>
           <p v-for="total in filteredTotals" :key="total.devise">{{ total.total.toFixed(2) }} {{ total.devise }} · {{ total.count }} commande(s)</p>
           <p v-if="!filteredTotals.length">Aucun achat pour ces filtres.</p>
-          <ion-button v-if="selectedSupplier || selectedStatut || orderSearch" fill="clear" size="small" @click="resetFilters">Réinitialiser les filtres</ion-button>
+          <details class="advanced-filters">
+            <summary>Période, devise et tri</summary>
+            <div class="advanced-grid">
+              <label>Du<input type="date" v-model="from"></label>
+              <label>Au<input type="date" v-model="to"></label>
+              <label>Devise<select v-model="currency"><option value="">Toutes</option><option v-for="c in currencies" :key="c">{{ c }}</option></select></label>
+              <label>Trier<select v-model="sort"><option value="date-desc">Plus récentes</option><option value="date-asc">Plus anciennes</option><option value="amount-desc">Montant par devise</option></select></label>
+            </div>
+            <p v-if="from && to && from>to" role="alert">Vérifiez les dates.</p>
+          </details>
+          <ion-button fill="outline" size="small" @click="goToReports">Rapport / export</ion-button>
+          <ion-button v-if="selectedSupplier || selectedStatut || orderSearch || from || to || currency || sort !== 'date-desc'" fill="clear" size="small" @click="resetFilters">Réinitialiser les filtres</ion-button>
         </ion-card-content>
       </ion-card>
       <ion-list v-if="filteredCommandes.length > 0">
@@ -334,7 +345,8 @@ import {
 import {
   addOutline, createOutline, trashOutline, cartOutline, archiveOutline
 } from 'ionicons/icons';
-import { filterOrders, summarizeOrders, orderSupplierId } from '@/services/order-filters';
+import { summarizeOrders, orderSupplierId } from '@/services/order-filters';
+import { filterPurchases, orderDate, orderTotal } from '@/services/purchase-analytics';
 import DatabaseService from '@/services/database.service';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -348,10 +360,12 @@ const transports = ref<any[]>([]);
 const selectedStatut = ref('');
 const selectedSupplier = ref('');
 const orderSearch = ref('');
+const from = ref(''), to = ref(''), currency = ref(''), sort = ref('date-desc');
+const currencies = computed(() => [...new Set(commandes.value.map(o=>String(o.devise??'')).filter(Boolean))].sort());
 const sortedSuppliers = computed(() => [...fournisseurs.value].sort((a,b) => a.nom.localeCompare(b.nom,'fr')));
 const supplierName = (order:any) => fournisseurs.value.find(row => row.id === orderSupplierId(order))?.nom ?? 'Fournisseur inconnu';
 const changeSupplier = () => { void router.replace({path:'/commandes',query:selectedSupplier.value ? {fournisseur:selectedSupplier.value} : {}}); };
-const resetFilters = () => { selectedSupplier.value = ''; selectedStatut.value = ''; orderSearch.value = ''; void router.replace({path:'/commandes'}); };
+const resetFilters = () => { selectedSupplier.value = ''; selectedStatut.value = ''; orderSearch.value = ''; from.value=''; to.value=''; currency.value=''; sort.value='date-desc'; void router.replace({path:'/commandes'}); };
 
 const isModalOpen = ref(false);
 const editingCommande = ref<any>(null);
@@ -369,7 +383,12 @@ const formData = ref({
   lignes: [] as any[]
 });
 
-const filteredCommandes = computed(() => filterOrders(commandes.value,selectedSupplier.value,selectedStatut.value,orderSearch.value));
+const currentFilters = computed(()=>({supplier:selectedSupplier.value,status:selectedStatut.value,search:orderSearch.value,from:from.value,to:to.value,currency:currency.value}));
+const filteredCommandes = computed(() => filterPurchases(commandes.value,currentFilters.value).sort((a,b)=>{
+  if(sort.value==='amount-desc')return String(a.devise).localeCompare(String(b.devise))||orderTotal(b)-orderTotal(a);
+  return sort.value==='date-asc'?orderDate(a).localeCompare(orderDate(b)):orderDate(b).localeCompare(orderDate(a));
+}));
+const goToReports=()=>router.push({path:'/rapports',query:{...currentFilters.value}});
 const filteredTotals = computed(() => summarizeOrders(filteredCommandes.value));
 
 const totalArticles = computed(() => {
@@ -663,6 +682,7 @@ onIonViewWillEnter(async () => {
   await loadArticles();
   await loadFournisseurs();
   await loadTransports();
+  if (route.query.new === '1') { await router.replace({path:'/commandes'}); openAddModal(); return; }
   if (typeof route.query.fournisseur === 'string') {
     selectedSupplier.value = route.query.fournisseur;
     selectedStatut.value = ''; orderSearch.value = '';
@@ -679,6 +699,8 @@ onIonViewWillEnter(async () => {
 </script>
 
 <style scoped>
+.advanced-filters{margin:12px 0}.advanced-filters summary{cursor:pointer;font-weight:600}.advanced-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0}.advanced-grid label{display:grid;gap:4px;font-size:12px}.advanced-grid input,.advanced-grid select{width:100%;min-width:0;min-height:42px;padding:6px;border:1px solid var(--ion-color-medium);border-radius:8px;background:var(--ion-background-color,#fff);color:var(--ion-text-color,#111)}
+
 .empty-state {
   display: flex;
   flex-direction: column;

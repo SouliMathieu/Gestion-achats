@@ -247,7 +247,7 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRouter, useRoute } from 'vue-router';
 import { onIonViewWillEnter } from '@ionic/vue';
 import {
   IonPage, IonHeader, IonToolbar, IonTitle, IonContent, IonButtons, IonButton,
@@ -266,6 +266,7 @@ import DatabaseService from '@/services/database.service';
 import { v4 as uuidv4 } from 'uuid';
 
 const router = useRouter();
+const route = useRoute();
 
 const articles = ref<any[]>([]);
 const fournisseurs = ref<any[]>([]);
@@ -592,6 +593,7 @@ const viewArticle = (id: string) => {
 
 onIonViewWillEnter(async () => {
   await loadArticles(); await loadCategories(); await loadFournisseurs();
+  if (route.query.new === '1') { await router.replace({path:'/articles'}); openAddModal(); }
   const articleToEditStr = sessionStorage.getItem('editingArticle');
   if (articleToEditStr) {
     sessionStorage.removeItem('editingArticle');
