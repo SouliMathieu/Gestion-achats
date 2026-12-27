@@ -4,7 +4,7 @@
       <ion-toolbar color="primary">
         <ion-title>Commandes</ion-title>
         <ion-buttons slot="end">
-          <ion-button fill="clear" @click="goToArchives"><ion-icon :icon="archiveOutline"></ion-icon></ion-button>
+          <ion-button fill="clear" @click="goToArchives"><ion-icon slot="start" :icon="archiveOutline"></ion-icon>Archives</ion-button>
           <ion-button @click="openAddModal">
             <ion-icon :icon="addOutline"></ion-icon>
           </ion-button>
@@ -53,7 +53,10 @@
             <ion-item-option color="primary" @click="closeSliding($event); editCommande(commande)">
               <ion-icon slot="icon-only" :icon="createOutline"></ion-icon>
             </ion-item-option>
-            <ion-item-option color="tertiary" @click="closeSliding($event); archiveCommande(commande)"><ion-icon slot="icon-only" :icon="archiveOutline"></ion-icon></ion-item-option>
+            <ion-item-option color="tertiary" @click="closeSliding($event); confirmArchive(commande)">
+              <ion-icon slot="start" :icon="archiveOutline"></ion-icon>
+              Archiver
+            </ion-item-option>
             <ion-item-option color="danger" @click="closeSliding($event); confirmDelete(commande)">
               <ion-icon slot="icon-only" :icon="trashOutline"></ion-icon>
             </ion-item-option>
@@ -299,7 +302,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue';
+import { ref, computed } from 'vue';
 import { onIonViewWillEnter } from '@ionic/vue';
 import { useRouter } from 'vue-router';
 import {
@@ -611,6 +614,17 @@ const deleteCommande = async (id: string) => {
 };
 
 const goToArchives = () => router.push('/commandes/archivees');
+const confirmArchive = async (commande: any) => {
+  const alert = await alertController.create({
+    header: 'Archiver la commande',
+    message: `Archiver la commande "${commande.numero}" ? Elle restera consultable dans les archives mais sera exclue des totaux des achats.`,
+    buttons: [
+      { text: 'Annuler', role: 'cancel' },
+      { text: 'Archiver', handler: () => archiveCommande(commande) }
+    ]
+  });
+  await alert.present();
+};
 const archiveCommande = async (commande: any) => {
   try { await DatabaseService.archiveCommande(commande.id); const toast = await toastController.create({message:'Commande archivée. Elle reste disponible dans les archives.',duration:2500,color:'success'}); await toast.present(); await loadCommandes(); }
   catch (error) { const toast = await toastController.create({message:error instanceof Error?error.message:'Archivage impossible.',duration:3000,color:'danger'}); await toast.present(); }
@@ -619,25 +633,19 @@ const viewCommande = (id: string) => {
   router.push(`/commandes/${id}`);
 };
 
-onMounted(async () => {
+// Les pages Ionic restent en mémoire : actualiser aussi au retour d'une fiche.
+onIonViewWillEnter(async () => {
   await loadCommandes();
   await loadArticles();
   await loadFournisseurs();
   await loadTransports();
-});
 
-onIonViewWillEnter(() => {
   const commandeToEditStr = sessionStorage.getItem('editingCommande');
   if (commandeToEditStr) {
     sessionStorage.removeItem('editingCommande');
     const commandeData = JSON.parse(commandeToEditStr);
-    
-    setTimeout(async () => {
-      const commandeToEdit = commandes.value.find(c => c.id === commandeData.id);
-      if (commandeToEdit) {
-        await editCommande(commandeToEdit);
-      }
-    }, 200);
+    const commandeToEdit = commandes.value.find(c => c.id === commandeData.id);
+    if (commandeToEdit) await editCommande(commandeToEdit);
   }
 });
 </script>

@@ -7,7 +7,7 @@
         </ion-buttons>
         <ion-title>Détail Commande</ion-title>
         <ion-buttons slot="end">
-          <ion-button @click="editCommande">
+          <ion-button v-if="commande && !isArchived" aria-label="Modifier la commande" @click="editCommande">
             <ion-icon :icon="createOutline"></ion-icon>
           </ion-button>
         </ion-buttons>
@@ -22,6 +22,25 @@
         <ion-badge :color="getStatusColor(commande.statut)" style="margin-top: 12px;">
           {{ getStatusLabel(commande.statut) }}
         </ion-badge>
+        <ion-badge v-if="isArchived" color="medium" style="margin: 12px 0 0 8px;">
+          Archivée
+        </ion-badge>
+      </div>
+
+      <div class="ion-padding">
+        <p v-if="isArchived">
+          {{ commande.date_archivage ? 'Archivée le ' + formatDate(commande.date_archivage) + '. ' : '' }}Cette commande est conservée mais exclue des totaux des achats.
+        </p>
+        <ion-button v-if="!isArchived" expand="block" fill="outline" color="tertiary"
+                    :disabled="archivePending" @click="confirmArchiveChange">
+          <ion-icon slot="start" :icon="archiveOutline"></ion-icon>
+          Archiver la commande
+        </ion-button>
+        <ion-button v-else expand="block" color="success"
+                    :disabled="archivePending" @click="confirmArchiveChange">
+          <ion-icon slot="start" :icon="arrowUndoOutline"></ion-icon>
+          Restaurer la commande
+        </ion-button>
       </div>
 
       <!-- Informations générales -->
@@ -67,10 +86,10 @@
             <ion-item v-for="ligne in lignes" :key="ligne.id">
               <ion-label>
                 <h2>{{ getArticleName(ligne.article_id || ligne.articleId) }}</h2>
-                <p>{{ ligne.quantite }} × {{ ligne.prix_unitaire || ligne.prixUnitaire }} {{ ligne.devise }}</p>
+                <p>{{ ligne.quantite }} × {{ ligne.prix_unitaire ?? ligne.prixUnitaire }} {{ ligne.devise }}</p>
               </ion-label>
               <ion-note slot="end">
-                {{ (ligne.quantite * (ligne.prix_unitaire || ligne.prixUnitaire)).toFixed(2) }} {{ ligne.devise }}
+                {{ (ligne.quantite * (ligne.prix_unitaire ?? ligne.prixUnitaire)).toFixed(2) }} {{ ligne.devise }}
               </ion-note>
             </ion-item>
           </ion-list>
@@ -100,7 +119,7 @@
                 <h2><strong>TOTAL</strong></h2>
               </ion-label>
               <ion-note slot="end">
-                <h2><strong>{{ (commande.cout_total || commande.coutTotal).toFixed(2) }} {{ commande.devise }}</strong></h2>
+                <h2><strong>{{ (commande.cout_total ?? commande.coutTotal).toFixed(2) }} {{ commande.devise }}</strong></h2>
               </ion-note>
             </ion-item>
           </ion-list>
@@ -118,7 +137,7 @@
       </ion-card>
 
       <!-- Changer le statut -->
-      <ion-card>
+      <ion-card v-if="!isArchived">
         <ion-card-header>
           <ion-card-title>Changer le statut</ion-card-title>
         </ion-card-header>
@@ -142,7 +161,7 @@
       </ion-card>
 
       <!-- Actions -->
-      <div class="ion-padding">
+      <div v-if="!isArchived" class="ion-padding">
         <ion-button expand="block" color="danger" @click="confirmDelete">
           <ion-icon slot="start" :icon="trashOutline"></ion-icon>
           Supprimer la commande
@@ -159,16 +178,16 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue';
+import { ref, computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   IonPage, IonHeader, IonToolbar, IonTitle, IonContent, IonButtons,
   IonBackButton, IonButton, IonIcon, IonCard, IonCardHeader, IonCardTitle,
   IonCardContent, IonList, IonItem, IonLabel, IonNote, IonBadge, IonSelect,
-  IonSelectOption, IonSpinner, alertController, toastController
+  IonSelectOption, IonSpinner, onIonViewWillEnter, alertController, toastController
 } from '@ionic/vue';
 import {
-  createOutline, trashOutline, arrowForwardOutline
+  createOutline, trashOutline, arrowForwardOutline, archiveOutline, arrowUndoOutline
 } from 'ionicons/icons';
 import DatabaseService from '@/services/database.service';
 
@@ -181,10 +200,13 @@ const fournisseur = ref<any>(null);
 const transportAgence = ref<any>(null);
 const articles = ref<any[]>([]);
 const nouveauStatut = ref('');
+const archivePending = ref(false);
+// Le stockage web utilise un booléen et SQLite un entier.
+const isArchived = computed(() => commande.value?.archivee === true || commande.value?.archivee === 1);
 
 const totalArticles = computed(() => {
   return lignes.value.reduce((sum, ligne) => {
-    return sum + (ligne.quantite * (ligne.prix_unitaire || ligne.prixUnitaire));
+    return sum + (ligne.quantite * (ligne.prix_unitaire ?? ligne.prixUnitaire));
   }, 0);
 });
 
@@ -239,8 +261,8 @@ const loadCommande = async () => {
   const id = route.params.id as string;
   const commandeData = await DatabaseService.getCommandeById(id);
   
+  commande.value = commandeData;
   if (commandeData) {
-    commande.value = commandeData;
     lignes.value = commandeData.lignes || [];
     nouveauStatut.value = commandeData.statut;
 
@@ -251,6 +273,7 @@ const loadCommande = async () => {
     );
 
     // Charger le transport
+    transportAgence.value = null;
     if (commandeData.transport_id || commandeData.transportId) {
       const transports = await DatabaseService.getTransports();
       transportAgence.value = transports.find((t: any) => 
@@ -297,6 +320,55 @@ const updateStatut = async () => {
   }
 };
 
+const confirmArchiveChange = async () => {
+  if (!commande.value || archivePending.value) return;
+  const { id, numero } = commande.value;
+  const restoring = isArchived.value;
+
+  const alert = await alertController.create({
+    header: restoring ? 'Restaurer la commande' : 'Archiver la commande',
+    message: restoring
+      ? `Restaurer la commande "${numero}" et la réinclure dans les totaux des achats ?`
+      : `Archiver la commande "${numero}" ? Elle restera consultable dans les archives mais sera exclue des totaux des achats.`,
+    buttons: [
+      { text: 'Annuler', role: 'cancel' },
+      {
+        text: restoring ? 'Restaurer' : 'Archiver',
+        handler: async () => {
+          if (archivePending.value) return;
+          archivePending.value = true;
+          try {
+            if (restoring) {
+              await DatabaseService.restoreCommande(id);
+            } else {
+              await DatabaseService.archiveCommande(id);
+            }
+            // Relire l'état réellement enregistré, y compris la date d'archivage.
+            commande.value = await DatabaseService.getCommandeById(id);
+            const toast = await toastController.create({
+              message: restoring ? 'Commande restaurée dans les commandes actives.' : 'Commande archivée. Elle reste disponible dans les archives.',
+              duration: 2500,
+              color: 'success'
+            });
+            await toast.present();
+          } catch (error) {
+            console.error('Erreur archivage/restauration:', error);
+            const toast = await toastController.create({
+              message: restoring ? 'Restauration impossible.' : 'Archivage impossible.',
+              duration: 3000,
+              color: 'danger'
+            });
+            await toast.present();
+          } finally {
+            archivePending.value = false;
+          }
+        }
+      }
+    ]
+  });
+  await alert.present();
+};
+
 const confirmDelete = async () => {
   const alert = await alertController.create({
     header: 'Confirmer',
@@ -322,9 +394,7 @@ const confirmDelete = async () => {
   await alert.present();
 };
 
-onMounted(() => {
-  loadCommande();
-});
+onIonViewWillEnter(loadCommande);
 </script>
 
 <style scoped>
