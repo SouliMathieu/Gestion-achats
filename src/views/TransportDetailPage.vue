@@ -181,13 +181,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   IonPage, IonHeader, IonToolbar, IonTitle, IonContent, IonButtons,
   IonBackButton, IonButton, IonIcon, IonCard, IonCardHeader, IonCardTitle,
   IonCardContent, IonList, IonItem, IonLabel, IonNote, IonSpinner,
-  alertController, toastController
+  onIonViewWillEnter, alertController, toastController
 } from '@ionic/vue';
 import {
   createOutline, trashOutline, locationOutline, callOutline,
@@ -259,9 +259,7 @@ const confirmDelete = async () => {
   await alert.present();
 };
 
-onMounted(() => {
-  loadTransport();
-});
+onIonViewWillEnter(loadTransport);
 </script>
 
 <style scoped>

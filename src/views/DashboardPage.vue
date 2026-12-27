@@ -123,12 +123,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref } from 'vue';
 import { useRouter } from 'vue-router';
 import {
   IonPage, IonHeader, IonToolbar, IonTitle, IonContent, IonButtons,
-  IonButton, IonIcon, IonCard, IonCardHeader, IonCardTitle, IonCardContent,
-  IonList, IonItem, IonLabel, IonBadge, IonNote, IonRefresher, IonRefresherContent
+  IonButton, IonIcon, IonCard, IonCardHeader, IonCardTitle, IonCardSubtitle, IonCardContent,
+  IonList, IonItem, IonLabel, IonBadge, IonNote, IonRefresher, IonRefresherContent, onIonViewWillEnter
 } from '@ionic/vue';
 import {
   refreshOutline, addOutline, cartOutline, cloudDownloadOutline
@@ -203,9 +203,7 @@ const goToCommande = (id: string) => {
   router.push(`/commandes/${id}`);
 };
 
-onMounted(async () => {
-  await refresh();
-});
+onIonViewWillEnter(refresh);
 </script>
 
 <style scoped>
