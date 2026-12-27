@@ -226,8 +226,15 @@ async function baseline(db: SQLiteDBConnection, sqlite: NativeConnections, exist
 }
 
 export async function initializeNativeDatabase(sqlite: NativeConnections, confirmEmptySchema = false): Promise<{db: SQLiteDBConnection; report: InitializationReport}> {
-  let stage = 'Vérification de l’existence de la base SQLite';
+  let stage = 'Synchronisation des connexions SQLite natives';
   try {
+    // Une restauration recharge la WebView : son registre JavaScript est alors
+    // recréé, mais le plugin natif peut conserver la connexion précédente.
+    // L'API du plugin ferme les connexions orphelines sans supprimer la base.
+    // false signifie que les registres ont été réconciliés, pas que la base est absente.
+    const consistency = await sqlite.checkConnectionsConsistency();
+    if (typeof consistency.result !== 'boolean') throw new Error('État des connexions SQLite indéterminé.');
+    stage = 'Vérification de l’existence de la base SQLite';
     const existence = await sqlite.isDatabase(DATABASE_NAME);
     if (typeof existence.result !== 'boolean') throw new Error('Le plugin SQLite n’a pas retourné un état d’existence exploitable.');
     if (existence.result) {
