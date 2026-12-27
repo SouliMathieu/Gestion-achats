@@ -12,6 +12,9 @@ export interface Event {
 }
 export class NativeHarness {
   connections = new Map<string, NativeDatabase>();
+  // Registre de la couche JavaScript, distinct des handles natifs comme sur Capacitor.
+  private registered = new Set<string>();
+  reloadJavaScriptContext() { this.registered.clear(); }
   events: Event[] = [];
   hook?: (event: Event) => void;
   constructor(public directory: string, public initialSynchronous?: number) {}
@@ -19,12 +22,27 @@ export class NativeHarness {
   emit(event: Event) { this.events.push(event); this.hook?.(event); }
   api: NativeConnections = {
     isDatabase: async name => ({result: existsSync(this.path(name))}),
-    isConnection: async (name, readonly) => ({result: this.connections.has(name + readonly)}),
-    retrieveConnection: async (name, readonly) => this.connections.get(name + readonly) as unknown as SQLiteDBConnection,
+    isConnection: async (name, readonly) => ({result: this.registered.has(name + readonly)}),
+    retrieveConnection: async (name, readonly) => {
+      if (!this.registered.has(name + readonly)) throw new Error('Connection not registered in JavaScript');
+      return this.connections.get(name + readonly) as unknown as SQLiteDBConnection;
+    },
+    checkConnectionsConsistency: async () => {
+      const matches = this.registered.size === this.connections.size &&
+        [...this.registered].every(key => this.connections.has(key));
+      if (matches && this.registered.size > 0) return {result: true};
+      // La version native du plugin ferme les connexions lorsqu'un registre
+      // JavaScript neuf (vide) ne correspond plus aux handles encore ouverts.
+      for (const db of this.connections.values()) await db.close();
+      this.connections.clear();
+      this.registered.clear();
+      return {result: false};
+    },
     createConnection: async (name, _encrypted, _mode, _version, readonly) => {
-      if (this.connections.has(name + readonly)) throw new Error('Duplicate connection');
+      if (this.connections.has(name + readonly)) throw new Error('CreateConnection: Connection ' + name + ' already exists.');
       const connection = new NativeDatabase(this, name, readonly);
       this.connections.set(name + readonly, connection);
+      this.registered.add(name + readonly);
       return connection as unknown as SQLiteDBConnection;
     },
     closeConnection: async (name, readonly) => {
@@ -32,9 +50,10 @@ export class NativeHarness {
       if (!connection) throw new Error('Missing connection');
       await connection.close();
       this.connections.delete(name + readonly);
+      this.registered.delete(name + readonly);
     }
   };
-  close() { for (const db of this.connections.values()) db.close(); this.connections.clear(); }
+  close() { for (const db of this.connections.values()) db.close(); this.connections.clear(); this.registered.clear(); }
 }
 class NativeDatabase {
   handle: any;

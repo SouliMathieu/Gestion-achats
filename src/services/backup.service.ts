@@ -1,5 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import DatabaseService from './database.service';
+import { onNativeDataChanged } from './database-events';
+import { externalBackup, hasExternalBackup, type ExternalBackupStatus } from './external-backup';
 import { TABLE_NAMES, CURRENT_SCHEMA, type TableName } from './database-schema';
 
 export const BACKUP_FORMAT = 'afriki-achats-backup';
@@ -74,7 +76,7 @@ function adaptRowsForSqlite(tables: Record<TableName, any[]>): Record<TableName,
           if (stable(output[column]) !== stable(value)) throw new Error('Deux champs contradictoires correspondent à la même colonne dans ' + table + '.');
           continue;
         }
-        output[column] = value;
+        output[column] = column === 'archivee' && typeof value === 'boolean' ? Number(value) : value;
       }
       return output;
     });
@@ -181,6 +183,83 @@ async function snapshotList(db?: IDBDatabase): Promise<Array<{id:string;doc:Back
 }
 
 export class BackupService {
+  private externalDelay: ReturnType<typeof setTimeout> | undefined;
+  private externalQueue: Promise<unknown> = Promise.resolve();
+  private externalError = '';
+
+  async getExternalStatus(): Promise<ExternalBackupStatus> {
+    const status = await externalBackup.getStatus();
+    return {...status, lastError: this.externalError || status.lastError};
+  }
+
+  async selectExternalFolder(): Promise<boolean> {
+    const result = await externalBackup.chooseFolder();
+    if (result.cancelled) return false;
+    if (!result.configured) throw new Error('Le dossier choisi n’est pas accessible.');
+    this.externalError = '';
+    return true;
+  }
+
+  async disableExternalBackup(): Promise<void> {
+    if (this.externalDelay) clearTimeout(this.externalDelay);
+    await externalBackup.disable();
+    this.externalError = '';
+  }
+
+  private async writeExternal(doc: BackupDocument, automatic: boolean): Promise<'saved' | 'skipped'> {
+    const status = await externalBackup.getStatus();
+    if (!status.configured) {
+      if (automatic) return 'skipped';
+      throw new Error('Choisissez d’abord un dossier de sauvegarde.');
+    }
+    // Ne crée pas automatiquement une copie vide qui pourrait être prise pour
+    // la dernière sauvegarde utile. Les anciens fichiers ne sont jamais effacés.
+    if (automatic && TABLE_NAMES.every(table => doc.tables[table].length === 0)) return 'skipped';
+    const dataHash = await sha256(stable(doc.tables));
+    if (automatic && status.lastSavedAt.slice(0, 10) === doc.createdAt.slice(0, 10) &&
+        status.lastDataHash === dataHash) return 'skipped';
+    const result = await externalBackup.writeBackup({
+      filename: this.backupFilename(doc),
+      content: JSON.stringify(doc, null, 2),
+      dataHash,
+      createdAt: doc.createdAt,
+      records: TABLE_NAMES.reduce((sum, table) => sum + doc.tables[table].length, 0)
+    });
+    if (!result.lastFile || result.lastSavedAt !== doc.createdAt || result.lastDataHash !== dataHash) {
+      throw new Error('La création du fichier externe n’a pas été confirmée.');
+    }
+    this.externalError = '';
+    return 'saved';
+  }
+
+  private backupFilename(doc: BackupDocument): string {
+    return 'afriki-achats-backup-' + doc.createdAt.replace(/[:.]/g,'-') + '.json';
+  }
+
+  private async runExternal<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.externalQueue.then(work);
+    this.externalQueue = next.catch(() => undefined);
+    return next;
+  }
+
+  // Déclenché au démarrage et après chaque mutation réussie de SQLite.
+  // Le délai regroupe les écritures rapprochées ; aucun échec d’export ne
+  // doit annuler une opération métier déjà validée.
+  scheduleExternalSnapshot(delay = 1000): void {
+    if (!hasExternalBackup()) return;
+    if (this.externalDelay) clearTimeout(this.externalDelay);
+    this.externalDelay = setTimeout(() => {
+      this.externalDelay = undefined;
+      void this.runExternal(async () => {
+        if (!(await externalBackup.getStatus()).configured) return;
+        await this.writeExternal(await this.createBackup(), true);
+      }).catch(error => {
+        this.externalError = error instanceof Error ? error.message : 'Sauvegarde externe impossible.';
+        console.warn('Sauvegarde automatique externe non confirmée.');
+      });
+    }, delay);
+  }
+
   async createBackup(): Promise<BackupDocument> {
     const exported = await DatabaseService.exportBackupTables();
     const tables = validateRows(exported.tables);
@@ -219,6 +298,7 @@ export class BackupService {
   }
 
   async ensureDailySnapshot(): Promise<void> {
+    this.scheduleExternalSnapshot();
     const today = new Date().toISOString().slice(0,10);
     const existing = await snapshotList();
     if (existing.some(item => item.id.slice(0,10) === today)) return;
@@ -263,10 +343,15 @@ export class BackupService {
     return this.validateBackup(parsed);
   }
 
-  async exportFile(doc: BackupDocument): Promise<'shared' | 'downloaded' | 'cancelled'> {
+  async exportFile(doc: BackupDocument): Promise<'shared' | 'downloaded' | 'saved' | 'cancelled'> {
+    if (hasExternalBackup()) {
+      if (!(await externalBackup.getStatus()).configured && !await this.selectExternalFolder()) return 'cancelled';
+      await this.runExternal(() => this.writeExternal(doc, false));
+      return 'saved';
+    }
     const content = JSON.stringify(doc, null, 2);
     const blob = new Blob([content], {type:'application/json'});
-    const filename = 'afriki-achats-backup-' + doc.createdAt.replace(/[:.]/g,'-') + '.json';
+    const filename = this.backupFilename(doc);
     const file = new File([blob], filename, {type:'application/json'});
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' &&
       typeof navigator.canShare === 'function' && navigator.canShare({files:[file]})) {
@@ -295,3 +380,4 @@ export class BackupService {
 }
 
 export const backupService = new BackupService();
+onNativeDataChanged(() => backupService.scheduleExternalSnapshot());

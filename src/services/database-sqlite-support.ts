@@ -1,7 +1,8 @@
 import type { SQLiteConnection, SQLiteDBConnection } from '@capacitor-community/sqlite';
 
 export type NativeConnections = Pick<SQLiteConnection,
-  'isDatabase' | 'isConnection' | 'retrieveConnection' | 'createConnection' | 'closeConnection'>;
+  'isDatabase' | 'isConnection' | 'retrieveConnection' | 'createConnection' | 'closeConnection' |
+  'checkConnectionsConsistency'>;
 type Row = Record<string, unknown>;
 
 // Canonicalisation sans conversion des valeurs, ni normalisation des données métier.

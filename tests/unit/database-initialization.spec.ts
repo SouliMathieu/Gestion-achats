@@ -42,6 +42,36 @@ describe('Initialisation native sur un vrai moteur SQLite, données TEST uniquem
     expect(harness.events.some(e => e.method === 'execute' || e.method === 'run')).toBe(false);
   });
 
+  it('rouvre une base restaurée après rechargement de la WebView malgré une connexion native orpheline', async () => {
+    const {service, harness, directory} = setup(2);
+    await service.initDatabase();
+    const backup = await service.exportBackupTables();
+    await service.replaceBackupTables(backup.tables);
+    const beforeReload = rawSnapshot(directory);
+    const orphan = harness.connections.get(DATABASE_NAME + false);
+    expect(orphan).toBeDefined();
+    harness.reloadJavaScriptContext();
+    expect((await harness.api.isConnection(DATABASE_NAME, false)).result).toBe(false);
+    expect(harness.connections.get(DATABASE_NAME + false)).toBe(orphan);
+
+    const restarted = new DatabaseService({sqlite: harness.api, platform: 'android'});
+    const eventStart = harness.events.length;
+    expect(await restarted.initDatabase()).toMatchObject({kind: 'current', version: 2});
+    expect(harness.connections.get(DATABASE_NAME + false)).not.toBe(orphan);
+    expect(rawSnapshot(directory)).toEqual(beforeReload);
+    expect((await restarted.getCommandeById('TEST-COMMANDE'))?.id).toBe('TEST-COMMANDE');
+    expect(harness.events.slice(eventStart).some(e => ['execute', 'run', 'begin'].includes(e.method))).toBe(false);
+  });
+
+  it('ne tente aucune ouverture ni écriture si la synchronisation des connexions échoue', async () => {
+    const {service, harness, directory} = setup(2);
+    const before = rawSnapshot(directory);
+    vi.spyOn(harness.api, 'checkConnectionsConsistency').mockRejectedValue(new Error('TEST synchronisation impossible'));
+    await expect(service.initDatabase()).rejects.toMatchObject({code: 'INITIALIZATION'});
+    expect(rawSnapshot(directory)).toEqual(before);
+    expect(harness.events).toEqual([]);
+  });
+
   it('crée une base réellement absente et vérifie ses cinq tables en version 1', async () => {
     const {service, directory} = setup();
     const report = await service.initDatabase();
