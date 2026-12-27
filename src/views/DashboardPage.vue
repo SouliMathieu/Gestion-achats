@@ -86,13 +86,24 @@
       <ion-card>
         <ion-card-header><ion-card-title>Achats par fournisseur</ion-card-title><ion-card-subtitle>Commandes actives, transport inclus, devises séparées</ion-card-subtitle></ion-card-header>
         <ion-card-content>
-          <ion-list v-if="supplierTotals.length">
-            <ion-item v-for="item in supplierTotals" :key="item.fournisseurId + '-' + item.devise">
+          <ion-searchbar v-model="supplierSearch" placeholder="Rechercher un fournisseur…" :debounce="250"/>
+          <ion-item lines="none">
+            <ion-select label="Fournisseur" v-model="selectedSupplier">
+              <ion-select-option value="">Tous</ion-select-option>
+              <ion-select-option v-for="item in supplierOptions" :key="item.id" :value="item.id">{{ item.nom }}</ion-select-option>
+            </ion-select>
+          </ion-item>
+          <div v-if="selectedSupplier">
+            <p><strong>{{ visibleSupplierTotals.reduce((sum, item) => sum + Number(item.commandes), 0) }} commande(s) active(s)</strong></p>
+            <ion-button fill="outline" size="small" @click="goToSupplierOrders(selectedSupplier)">Voir ses commandes</ion-button>
+          </div>
+          <ion-list v-if="visibleSupplierTotals.length">
+            <ion-item v-for="item in visibleSupplierTotals" :key="item.fournisseurId + '-' + item.devise" button @click="goToSupplierOrders(item.fournisseurId)">
               <ion-label><h2>{{ item.fournisseurNom }}</h2><p>{{ item.commandes }} commande(s)</p></ion-label>
               <ion-note slot="end">{{ Number(item.total).toFixed(2) }} {{ item.devise }}</ion-note>
             </ion-item>
           </ion-list>
-          <p v-else class="ion-text-center">Aucun achat enregistré</p>
+          <p v-else class="ion-text-center">Aucun achat pour cette sélection.</p>
         </ion-card-content>
       </ion-card>
       <!-- Actions rapides -->
@@ -123,12 +134,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
+import { ref, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import {
   IonPage, IonHeader, IonToolbar, IonTitle, IonContent, IonButtons,
   IonButton, IonIcon, IonCard, IonCardHeader, IonCardTitle, IonCardSubtitle, IonCardContent,
-  IonList, IonItem, IonLabel, IonBadge, IonNote, IonRefresher, IonRefresherContent, onIonViewWillEnter
+  IonList, IonItem, IonLabel, IonBadge, IonNote, IonSelect, IonSelectOption, IonSearchbar, IonRefresher, IonRefresherContent, onIonViewWillEnter
 } from '@ionic/vue';
 import {
   refreshOutline, addOutline, cartOutline, cloudDownloadOutline
@@ -146,6 +157,16 @@ const stats = ref({
 
 const recentCommandes = ref<any[]>([]);
 const supplierTotals = ref<any[]>([]);
+const suppliers = ref<any[]>([]);
+const selectedSupplier = ref('');
+const supplierSearch = ref('');
+const supplierOptions = computed(() => suppliers.value.filter(row => row.id === selectedSupplier.value ||
+  row.nom.toLocaleLowerCase('fr').includes(supplierSearch.value.trim().toLocaleLowerCase('fr'))).sort((a,b) => a.nom.localeCompare(b.nom,'fr')));
+const visibleSupplierTotals = computed(() => supplierTotals.value.filter(row =>
+  (!selectedSupplier.value || row.fournisseurId === selectedSupplier.value) &&
+  (selectedSupplier.value || row.fournisseurNom.toLocaleLowerCase('fr').includes(supplierSearch.value.trim().toLocaleLowerCase('fr')))));
+const goToSupplierOrders = (id: string) => router.push({path:'/commandes',query:{fournisseur:id}});
+
 
 const loadStats = async () => {
   const statsData = await DatabaseService.getStats();
@@ -187,7 +208,8 @@ const getStatusLabel = (statut: string) => {
 };
 
 const refresh = async () => {
-  await loadStats(); await loadRecentCommandes(); supplierTotals.value = await DatabaseService.getSupplierPurchaseTotals();
+  await loadStats(); await loadRecentCommandes(); supplierTotals.value = await DatabaseService.getSupplierPurchaseTotals(); suppliers.value = await DatabaseService.getFournisseurs();
+  if (selectedSupplier.value && !suppliers.value.some(row => row.id === selectedSupplier.value)) selectedSupplier.value = '';
 };
 
 const handleRefresh = async (event: any) => {

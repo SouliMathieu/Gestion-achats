@@ -11,7 +11,7 @@
         </ion-buttons>
       </ion-toolbar>
       <ion-toolbar>
-        <ion-segment v-model="selectedStatut" @ionChange="filterCommandes">
+        <ion-segment :scrollable="true" v-model="selectedStatut" @ionChange="filterCommandes">
           <ion-segment-button value="">
             <ion-label>Toutes</ion-label>
           </ion-segment-button>
@@ -21,6 +21,7 @@
           <ion-segment-button value="validee">
             <ion-label>Validée</ion-label>
           </ion-segment-button>
+          <ion-segment-button value="preparation"><ion-label>Préparation</ion-label></ion-segment-button>
           <ion-segment-button value="envoyee">
             <ion-label>Envoyée</ion-label>
           </ion-segment-button>
@@ -29,6 +30,15 @@
           </ion-segment-button>
         </ion-segment>
       </ion-toolbar>
+      <ion-toolbar>
+        <ion-item lines="none">
+          <ion-select label="Fournisseur" v-model="selectedSupplier" @ionChange="changeSupplier">
+            <ion-select-option value="">Tous les fournisseurs</ion-select-option>
+            <ion-select-option v-for="supplier in sortedSuppliers" :key="supplier.id" :value="supplier.id">{{ supplier.nom }}</ion-select-option>
+          </ion-select>
+        </ion-item>
+        <ion-searchbar v-model="orderSearch" placeholder="Rechercher un numéro…" :debounce="250"/>
+      </ion-toolbar>
     </ion-header>
 
     <ion-content>
@@ -36,13 +46,21 @@
         <ion-refresher-content></ion-refresher-content>
       </ion-refresher>
 
+      <ion-card>
+        <ion-card-content>
+          <strong>{{ filteredCommandes.length }} commande(s) active(s)</strong>
+          <p v-for="total in filteredTotals" :key="total.devise">{{ total.total.toFixed(2) }} {{ total.devise }} · {{ total.count }} commande(s)</p>
+          <p v-if="!filteredTotals.length">Aucun achat pour ces filtres.</p>
+          <ion-button v-if="selectedSupplier || selectedStatut || orderSearch" fill="clear" size="small" @click="resetFilters">Réinitialiser les filtres</ion-button>
+        </ion-card-content>
+      </ion-card>
       <ion-list v-if="filteredCommandes.length > 0">
         <ion-item-sliding v-for="commande in filteredCommandes" :key="commande.id">
           <ion-item @click="viewCommande(commande.id)">
             <ion-label>
               <h2>{{ commande.numero }}</h2>
-              <p>{{ formatDate(commande.date_commande || commande.dateCommande) }}</p>
-              <h3>{{ commande.cout_total || commande.coutTotal }} {{ commande.devise }}</h3>
+              <p>{{ supplierName(commande) }} · {{ formatDate(commande.date_commande || commande.dateCommande) }}</p>
+              <h3>{{ commande.coutTotal ?? commande.cout_total }} {{ commande.devise }}</h3>
             </ion-label>
             <ion-badge slot="end" :color="getStatusColor(commande.statut)">
               {{ getStatusLabel(commande.statut) }}
@@ -66,7 +84,7 @@
 
       <div v-else class="empty-state">
         <ion-icon :icon="cartOutline" size="large"></ion-icon>
-        <p>Aucune commande</p>
+        <p>Aucune commande pour ces filtres</p>
         <ion-button @click="openAddModal">Créer une commande</ion-button>
       </div>
 
@@ -304,10 +322,10 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue';
 import { onIonViewWillEnter } from '@ionic/vue';
-import { useRouter } from 'vue-router';
+import { useRouter, useRoute } from 'vue-router';
 import {
   IonPage, IonHeader, IonToolbar, IonTitle, IonContent, IonButtons, IonButton,
-  IonIcon, IonSegment, IonSegmentButton, IonLabel, IonList, IonListHeader,
+  IonIcon, IonSearchbar, IonSegment, IonSegmentButton, IonLabel, IonList, IonListHeader,
   IonItem, IonItemSliding, IonItemOptions, IonItemOption, IonBadge,
   IonFab, IonFabButton, IonModal, IonInput, IonTextarea, IonSelect,
   IonSelectOption, IonRefresher, IonRefresherContent, IonCard, IonCardContent,
@@ -316,16 +334,25 @@ import {
 import {
   addOutline, createOutline, trashOutline, cartOutline, archiveOutline
 } from 'ionicons/icons';
+import { filterOrders, summarizeOrders, orderSupplierId } from '@/services/order-filters';
 import DatabaseService from '@/services/database.service';
 import { v4 as uuidv4 } from 'uuid';
 
 const router = useRouter();
+const route = useRoute();
 
 const commandes = ref<any[]>([]);
 const articles = ref<any[]>([]);
 const fournisseurs = ref<any[]>([]);
 const transports = ref<any[]>([]);
 const selectedStatut = ref('');
+const selectedSupplier = ref('');
+const orderSearch = ref('');
+const sortedSuppliers = computed(() => [...fournisseurs.value].sort((a,b) => a.nom.localeCompare(b.nom,'fr')));
+const supplierName = (order:any) => fournisseurs.value.find(row => row.id === orderSupplierId(order))?.nom ?? 'Fournisseur inconnu';
+const changeSupplier = () => { void router.replace({path:'/commandes',query:selectedSupplier.value ? {fournisseur:selectedSupplier.value} : {}}); };
+const resetFilters = () => { selectedSupplier.value = ''; selectedStatut.value = ''; orderSearch.value = ''; void router.replace({path:'/commandes'}); };
+
 const isModalOpen = ref(false);
 const editingCommande = ref<any>(null);
 
@@ -342,10 +369,8 @@ const formData = ref({
   lignes: [] as any[]
 });
 
-const filteredCommandes = computed(() => {
-  if (!selectedStatut.value) return commandes.value;
-  return commandes.value.filter(c => c.statut === selectedStatut.value);
-});
+const filteredCommandes = computed(() => filterOrders(commandes.value,selectedSupplier.value,selectedStatut.value,orderSearch.value));
+const filteredTotals = computed(() => summarizeOrders(filteredCommandes.value));
 
 const totalArticles = computed(() => {
   return formData.value.lignes.reduce((sum, ligne) => {
@@ -405,8 +430,7 @@ const filterCommandes = () => {
 };
 
 const handleRefresh = async (event: any) => {
-  await loadCommandes();
-  event.target.complete();
+  try { await loadCommandes(); await loadFournisseurs(); } finally { event.target.complete(); }
 };
 
 // Ferme le tiroir de glissement (ion-item-sliding) avant toute action ;
@@ -639,6 +663,10 @@ onIonViewWillEnter(async () => {
   await loadArticles();
   await loadFournisseurs();
   await loadTransports();
+  if (typeof route.query.fournisseur === 'string') {
+    selectedSupplier.value = route.query.fournisseur;
+    selectedStatut.value = ''; orderSearch.value = '';
+  }
 
   const commandeToEditStr = sessionStorage.getItem('editingCommande');
   if (commandeToEditStr) {

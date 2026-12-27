@@ -56,11 +56,11 @@
               </ion-label>
             </ion-item>
 
-            <ion-item v-if="fournisseur.localisation" button @click="openMaps">
+            <ion-item button @click="openMaps">
               <ion-icon :icon="mapOutline" slot="start"></ion-icon>
               <ion-label>
                 <h3>Localisation Google Maps</h3>
-                <p>Voir sur la carte</p>
+                <p>{{ fournisseur.localisation ? "Ouvrir le lien ou les coordonnées enregistrées" : "Rechercher l’adresse (position à confirmer)" }}</p>
               </ion-label>
               <ion-icon :icon="arrowForwardOutline" slot="end"></ion-icon>
             </ion-item>
@@ -128,12 +128,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   IonPage, IonHeader, IonToolbar, IonTitle, IonContent, IonButtons,
   IonBackButton, IonButton, IonIcon, IonCard, IonCardHeader, IonCardTitle,
-  IonCardContent, IonList, IonItem, IonLabel, IonBadge, IonSpinner,
+  IonCardContent, IonList, IonItem, IonLabel, IonBadge, IonSpinner, onIonViewWillEnter,
   alertController, toastController
 } from '@ionic/vue';
 import {
@@ -141,7 +141,7 @@ import {
   mapOutline, arrowForwardOutline
 } from 'ionicons/icons';
 import DatabaseService from '@/services/database.service';
-import { Browser } from '@capacitor/browser';
+import { openSupplierMaps } from '@/services/supplier-maps';
 
 const route = useRoute();
 const router = useRouter();
@@ -161,6 +161,7 @@ const getStatutLabel = (statut: string) => {
 
 const loadFournisseur = async () => {
   const id = route.params.id as string;
+  articlesAssocies.value = [];
   const fournisseurs = await DatabaseService.getFournisseurs();
   fournisseur.value = fournisseurs.find((f: any) => f.id === id);
 
@@ -182,8 +183,10 @@ const goToArticle = (id: string) => {
 };
 
 const openMaps = async () => {
-  if (fournisseur.value.localisation) {
-    await Browser.open({ url: fournisseur.value.localisation });
+  try { await openSupplierMaps(fournisseur.value); }
+  catch (error) {
+    const toast = await toastController.create({message: error instanceof Error ? error.message : 'Impossible d’ouvrir la carte.',duration:3500,color:'warning'});
+    await toast.present();
   }
 };
 
@@ -197,7 +200,11 @@ const confirmDelete = async () => {
         text: 'Supprimer',
         role: 'destructive',
         handler: async () => {
-          await DatabaseService.deleteFournisseur(fournisseur.value.id);
+          try { await DatabaseService.deleteFournisseur(fournisseur.value.id); }
+          catch (error) {
+            const warning = await toastController.create({message:error instanceof Error ? error.message : 'Suppression impossible.',duration:3500,color:'warning'});
+            await warning.present(); return;
+          }
           const toast = await toastController.create({
             message: 'Fournisseur supprimé',
             duration: 2000,
@@ -212,9 +219,7 @@ const confirmDelete = async () => {
   await alert.present();
 };
 
-onMounted(() => {
-  loadFournisseur();
-});
+onIonViewWillEnter(loadFournisseur);
 </script>
 
 <style scoped>

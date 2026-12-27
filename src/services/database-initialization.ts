@@ -1,11 +1,12 @@
 import type { SQLiteDBConnection } from '@capacitor-community/sqlite';
-import { CURRENT_SCHEMA, HISTORICAL_SCHEMA, TABLE_NAMES, type TableName } from './database-schema';
+import { CURRENT_SCHEMA, SCHEMA_V2, HISTORICAL_SCHEMA, TABLE_NAMES, LEGACY_TABLE_NAMES, type TableName } from './database-schema';
+import { initialCategories } from './categories';
 import { persistProtection } from './database-migration-protection';
 import { canonical, ensureDurableWriteConfiguration, openConnection, type NativeConnections } from './database-sqlite-support';
 export type { NativeConnections } from './database-sqlite-support';
 
 export const DATABASE_NAME = 'gestion_achats';
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 export type SchemaKind = 'new' | 'empty-existing' | 'partial-empty' | 'historical' | 'current' | 'partial' | 'unknown';
 export interface InitializationReport {
   storage: 'sqlite' | 'localStorage';
@@ -30,8 +31,8 @@ export async function queryRows(db: SQLiteDBConnection, sql: string): Promise<Ro
   return result.values;
 }
 
-function expectedColumns(table: TableName, definition: typeof HISTORICAL_SCHEMA | typeof CURRENT_SCHEMA) {
-  return definition[table].split('\n').flatMap(line => {
+function expectedColumns(table: TableName, definition: Partial<Record<TableName, string>>) {
+  return definition[table]!.split('\n').flatMap(line => {
     const match = line.trim().match(/^(\w+) (TEXT|REAL|INTEGER)\b(.*)/);
     if (!match) return [];
     const d = match[3].match(/\bDEFAULT\s+('[^']*'|[^\s,]+)/i);
@@ -39,8 +40,8 @@ function expectedColumns(table: TableName, definition: typeof HISTORICAL_SCHEMA 
   });
 }
 
-function expectedRelations(table: TableName, definition: typeof HISTORICAL_SCHEMA | typeof CURRENT_SCHEMA) {
-  return [...definition[table].matchAll(/FOREIGN KEY \((\w+)\) REFERENCES (\w+)\((\w+)\)( ON DELETE CASCADE)?/g)]
+function expectedRelations(table: TableName, definition: Partial<Record<TableName, string>>) {
+  return [...definition[table]!.matchAll(/FOREIGN KEY \((\w+)\) REFERENCES (\w+)\((\w+)\)( ON DELETE CASCADE)?/g)]
     .map(m => ({from: m[1], table: m[2], to: m[3], on_delete: m[4] ? 'CASCADE' : 'NO ACTION', on_update: 'NO ACTION', match: 'NONE'}));
 }
 
@@ -56,9 +57,10 @@ export async function inspectDatabase(db: SQLiteDBConnection, existed: boolean):
   const applicationSchema = schema.filter(s => s.name !== 'android_metadata');
   const tables = applicationSchema.filter(s => s.type === 'table');
   const counts: Record<string, number> = {};
-  const definition = version >= 2 ? CURRENT_SCHEMA : HISTORICAL_SCHEMA;
+  const definition: Partial<Record<TableName, string>> = version >= 3 ? CURRENT_SCHEMA : version >= 2 ? SCHEMA_V2 : HISTORICAL_SCHEMA;
+  const expectedTables: TableName[] = version >= 3 ? TABLE_NAMES : LEGACY_TABLE_NAMES;
   let matches = true;
-  for (const table of TABLE_NAMES) {
+  for (const table of expectedTables) {
     if (!tables.some(t => t.name === table)) continue;
     const columns = (await queryRows(db, `PRAGMA table_info("${table}");`))
       .map(({name, type, notnull, pk, dflt_value}) => ({name, type, notnull, pk, dflt_value}));
@@ -66,7 +68,7 @@ export async function inspectDatabase(db: SQLiteDBConnection, existed: boolean):
       .map(({from, table, to, on_delete, on_update, match}) => ({from, table, to, on_delete, on_update, match}));
     const actualSql = String(tables.find(t => t.name === table)?.sql);
     const normalizeSql = (sql: string) => sql.replace(/IF NOT EXISTS/gi, '').replace(/\s+/g, '').replace(/;$/, '').toLowerCase();
-    if (normalizeSql(actualSql) !== normalizeSql(definition[table]) ||
+    if (normalizeSql(actualSql) !== normalizeSql(definition[table]!) ||
       canonical(columns) !== canonical(expectedColumns(table, definition)) ||
       canonical(relations.map(canonical).sort()) !== canonical(expectedRelations(table, definition).map(canonical).sort())) matches = false;
     const result = await queryRows(db, `SELECT COUNT(*) AS count FROM "${table}";`);
@@ -75,15 +77,15 @@ export async function inspectDatabase(db: SQLiteDBConnection, existed: boolean):
   }
   // Les tables/colonnes supplémentaires ne sont jamais supprimées ou ignorées pour migrer.
   const unsupported = applicationSchema.some(s =>
-    (s.type !== 'table' && s.type !== 'index') || !TABLE_NAMES.includes(s.tbl_name as TableName));
+    (s.type !== 'table' && s.type !== 'index') || !expectedTables.includes(s.tbl_name as TableName));
   let kind: SchemaKind;
   if (version > SCHEMA_VERSION || unsupported || !matches) kind = 'unknown';
-  else if (tables.length === TABLE_NAMES.length) kind = version < SCHEMA_VERSION ? 'historical' : 'current';
+  else if (tables.length === expectedTables.length) kind = version < SCHEMA_VERSION ? 'historical' : 'current';
   else if (!existed && tables.length === 0) kind = 'new';
   else if (tables.length === 0) {
     // Une création interrompue peut laisser un fichier SQLite sans table applicative.
     kind = 'empty-existing';
-  } else if (tables.length < TABLE_NAMES.length && Object.values(counts).every(count => count === 0)) {
+  } else if (tables.length < expectedTables.length && Object.values(counts).every(count => count === 0)) {
     // Un schéma incomplet, mais reconnu et sans aucune ligne, peut être complété
     // après confirmation : CREATE TABLE IF NOT EXISTS ne supprime rien d'existant.
     kind = 'partial-empty';
@@ -131,7 +133,7 @@ export async function captureDatabase(db: SQLiteDBConnection, inspection: Inspec
 }
 
 // Catalogue volontairement limité : reconnaissance du schéma historique, sans réécriture métier.
-export const MIGRATIONS = [{id:'recognize-historical-schema',from:0,to:1},{id:'add-reversible-order-archiving',from:1,to:2}] as const;
+export const MIGRATIONS = [{id:'recognize-historical-schema',from:0,to:1},{id:'add-reversible-order-archiving',from:1,to:2},{id:'add-article-category-catalog',from:2,to:3}] as const;
 
 async function baseline(db: SQLiteDBConnection, sqlite: NativeConnections, existed: boolean, confirmEmptySchema: boolean): Promise<InitializationReport> {
   // Préflight sans transaction : PRAGMA synchronous ne peut pas être modifié dans une transaction.
@@ -189,6 +191,11 @@ async function baseline(db: SQLiteDBConnection, sqlite: NativeConnections, exist
       await db.execute('ALTER TABLE commandes ADD COLUMN archivee INTEGER NOT NULL DEFAULT 0;', false);
       await db.execute('ALTER TABLE commandes ADD COLUMN date_archivage TEXT;', false);
     }
+    if (!before.schema.some(object => object.type === 'table' && object.name === 'categories')) {
+      await db.execute(CURRENT_SCHEMA.categories + ';', false);
+      const categories = initialCategories(await queryRows(db, 'SELECT DISTINCT categorie FROM articles;'));
+      for (const category of categories) await db.run('INSERT INTO categories (id, nom) VALUES (?, ?);', [category.id, category.nom], false);
+    }
     await db.execute(`PRAGMA user_version = ${SCHEMA_VERSION};`, false);
     const after = await inspectDatabase(db, true);
     if (after.kind !== 'current') throw new Error('Schéma final non conforme.');
@@ -197,7 +204,7 @@ async function baseline(db: SQLiteDBConnection, sqlite: NativeConnections, exist
       const original = JSON.parse(document) as {schema: Row[]; data: Record<string, Row[]>};
       const current = JSON.parse(await captureDatabase(db, {...after, version: before.version})) as {schema: Row[]; data: Record<string, Row[]>};
       for (const [name, rows] of Object.entries(original.data)) {
-        const currentRows = name === 'commandes' ? current.data[name].map(row => { const copy={...row}; delete copy.archivee; delete copy.date_archivage; return copy; }) : current.data[name];
+        const currentRows = name === 'commandes' && Number(before.version ?? 0) < 2 ? current.data[name].map(row => { const copy={...row}; delete copy.archivee; delete copy.date_archivage; return copy; }) : current.data[name];
         if (canonical(currentRows) !== canonical(rows)) throw new Error(`Données modifiées pendant la complétion : ${name}`);
       }
       for (const object of original.schema) {

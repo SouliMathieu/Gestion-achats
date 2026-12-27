@@ -80,15 +80,25 @@ export const HISTORICAL_SCHEMA = {
       )`,
 } as const;
 
-export type TableName = keyof typeof HISTORICAL_SCHEMA;
-export const TABLE_NAMES = Object.keys(HISTORICAL_SCHEMA) as TableName[];
+export const LEGACY_TABLE_NAMES = Object.keys(HISTORICAL_SCHEMA) as Array<keyof typeof HISTORICAL_SCHEMA>;
 
 
 // Schéma courant v2 : l’archivage est indépendant du statut métier.
-export const CURRENT_SCHEMA = {
+export const SCHEMA_V2 = {
   ...HISTORICAL_SCHEMA,
   commandes: HISTORICAL_SCHEMA.commandes.replace(
     'date_modification TEXT NOT NULL,',
     'date_modification TEXT NOT NULL,\n        archivee INTEGER NOT NULL DEFAULT 0,\n        date_archivage TEXT,'
   )
 } as const;
+
+// v3 : catalogue de catégories, sans modification ni remplacement des articles existants.
+export const CURRENT_SCHEMA = {
+  ...SCHEMA_V2,
+  categories: `CREATE TABLE IF NOT EXISTS categories (
+        id TEXT PRIMARY KEY,
+        nom TEXT NOT NULL
+      )`
+} as const;
+export type TableName = keyof typeof CURRENT_SCHEMA;
+export const TABLE_NAMES = Object.keys(CURRENT_SCHEMA) as TableName[];

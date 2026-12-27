@@ -233,7 +233,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue';
+import { ref, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import {
   IonPage, IonHeader, IonToolbar, IonTitle, IonContent, IonButtons, IonButton,
@@ -301,8 +301,7 @@ const handleSearch = () => {
 };
 
 const handleRefresh = async (event: any) => {
-  await loadTransports();
-  event.target.complete();
+  try { await loadTransports(); } finally { event.target.complete(); }
 };
 
 const openAddModal = () => {
@@ -446,22 +445,14 @@ const viewTransport = (id: string) => {
   router.push(`/transport/${id}`);
 };
 
-onMounted(async () => {
+onIonViewWillEnter(async () => {
   await loadTransports();
-});
-
-onIonViewWillEnter(() => {
-  const transportToEditStr = sessionStorage.getItem('editingTransport');
-  if (transportToEditStr) {
+  const pending = sessionStorage.getItem('editingTransport');
+  if (pending) {
     sessionStorage.removeItem('editingTransport');
-    const transportData = JSON.parse(transportToEditStr);
-    
-    setTimeout(() => {
-      const transportToEdit = transports.value.find(t => t.id === transportData.id);
-      if (transportToEdit) {
-        editTransport(transportToEdit);
-      }
-    }, 200);
+    const record = JSON.parse(pending);
+    const item = transports.value.find(row => row.id === record.id);
+    if (item) editTransport(item);
   }
 });
 </script>

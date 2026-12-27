@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { canonical } from '../../src/services/database-sqlite-support';
 import { TABLE_NAMES } from '../../src/services/database-schema';
 import { BackupService, BACKUP_FORMAT } from '../../src/services/backup.service';
 
@@ -32,12 +33,40 @@ describe('Sauvegardes JSON — validation et intégrité', () => {
     const service = setup();
     const doc = await service.createBackup();
     expect(doc.format).toBe(BACKUP_FORMAT);
-    expect(doc.formatVersion).toBe(2);
-    expect(doc.schemaVersion).toBe(2);
+    expect(doc.formatVersion).toBe(3);
+    expect(doc.schemaVersion).toBe(3);
     expect(doc.sha256).toMatch(/^[a-f0-9]{64}$/);
     const checked = await service.validateBackup(doc);
     expect(checked.report.valid).toBe(true);
     expect(checked.report.counts).toMatchObject({articles:1,fournisseurs:1,transport:1,commandes:1,commande_lignes:1});
+  });
+
+  it.each([1,2])('importe un ancien fichier v%s et conserve ses catégories historiques', async version => {
+    const service = setup();
+    const current = await service.createBackup();
+    const {categories, ...legacyTables} = current.tables;
+    void categories;
+    legacyTables.articles[0].categorie = 'Catégorie historique';
+    if (version === 2) {
+      legacyTables.commandes[0].archivee = 1;
+      legacyTables.commandes[0].date_archivage = '2026-12-27';
+    }
+    const {sha256: ignored, ...base} = current;
+    void ignored;
+    const payload = {...base,formatVersion:version,schemaVersion:version,tables:legacyTables};
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(canonical(payload))));
+    const checked = await service.validateBackup({...payload,sha256:[...hash].map(b=>b.toString(16).padStart(2,'0')).join('')});
+    expect(checked.doc.formatVersion).toBe(3);
+    expect(checked.doc.tables.categories.map(c=>c.nom)).toContain('Catégorie historique');
+    if (version === 2) expect(checked.doc.tables.commandes[0]).toMatchObject({archivee:1,date_archivage:'2026-12-27'});
+    expect((await service.validateBackup(checked.doc)).report.valid).toBe(true);
+  });
+
+  it('sauvegarde aussi les catégories non utilisées',async()=>{
+    const service=setup();
+    localStorage.setItem('categories',JSON.stringify([{id:'CATEG-1',nom:'Électronique'}]));
+    const doc=await service.createBackup();
+    expect((await service.validateBackup(doc)).doc.tables.categories).toEqual([{id:'CATEG-1',nom:'Électronique'}]);
   });
 
   it('détecte un fichier modifié après création de son empreinte', async () => {
@@ -53,9 +82,9 @@ describe('Sauvegardes JSON — validation et intégrité', () => {
     const missingTables = {...doc.tables} as any;
     delete missingTables.articles;
     const missing = {...doc,tables:missingTables} as any;
-    await expect(service.validateBackup(missing)).rejects.toThrow('exactement les cinq collections');
+    await expect(service.validateBackup(missing)).rejects.toThrow('exactement les collections');
     const extra = {...doc,tables:{...doc.tables,unknown:[]}} as any;
-    await expect(service.validateBackup(extra)).rejects.toThrow('exactement les cinq collections');
+    await expect(service.validateBackup(extra)).rejects.toThrow('exactement les collections');
   });
 
   it('refuse une relation article-fournisseur absente avant restauration', async () => {

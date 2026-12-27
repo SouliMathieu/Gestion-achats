@@ -9,10 +9,12 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
+import android.provider.DocumentsContract.Document;
 
 import androidx.activity.result.ActivityResult;
 
 import com.getcapacitor.JSObject;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
@@ -20,6 +22,7 @@ import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 import java.io.InputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -134,6 +137,82 @@ public class ExternalBackupPlugin extends Plugin {
         }
         // The shared files themselves are deliberately never deleted.
         call.resolve(status());
+    }
+
+    private boolean backupName(String name) {
+        return name != null && name.startsWith("afriki-achats-backup-") && name.endsWith(".json");
+    }
+
+    private Uri childrenUri(Uri folder) {
+        return DocumentsContract.buildChildDocumentsUriUsingTree(folder, DocumentsContract.getTreeDocumentId(folder));
+    }
+
+    @PluginMethod
+    public void listBackups(PluginCall call) {
+        Uri folder = selectedFolder();
+        if (folder == null) {
+            call.reject("Dossier de sauvegarde non autorisé.");
+            return;
+        }
+        try (Cursor cursor = resolver().query(childrenUri(folder), new String[]{
+                Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME,
+                Document.COLUMN_MIME_TYPE, Document.COLUMN_LAST_MODIFIED, Document.COLUMN_SIZE
+            }, null, null, null)) {
+            if (cursor == null) throw new IllegalStateException();
+            JSArray files = new JSArray();
+            while (cursor.moveToNext()) {
+                String name = cursor.getString(1);
+                if (!backupName(name) || Document.MIME_TYPE_DIR.equals(cursor.getString(2))) continue;
+                JSObject file = new JSObject();
+                file.put("id", cursor.getString(0));
+                file.put("name", name);
+                file.put("modifiedAt", cursor.getLong(3));
+                file.put("size", cursor.getLong(4));
+                files.put(file);
+            }
+            JSObject result = new JSObject();
+            result.put("files", files);
+            call.resolve(result);
+        } catch (Exception ex) {
+            call.reject("Impossible de lire les sauvegardes du dossier choisi.");
+        }
+    }
+
+    @PluginMethod
+    public void readBackup(PluginCall call) {
+        Uri folder = selectedFolder();
+        String id = call.getString("id");
+        if (folder == null || id == null) {
+            call.reject("Sauvegarde ou dossier inaccessible.");
+            return;
+        }
+        // Only allow matching JSON files that are direct children of the chosen folder.
+        boolean member = false;
+        try (Cursor cursor = resolver().query(childrenUri(folder), new String[]{
+                Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE
+            }, null, null, null)) {
+            if (cursor == null) throw new IllegalStateException();
+            while (cursor.moveToNext()) {
+                if (id.equals(cursor.getString(0)) && backupName(cursor.getString(1)) &&
+                        !Document.MIME_TYPE_DIR.equals(cursor.getString(2))) { member = true; break; }
+            }
+            if (!member) throw new IllegalStateException();
+            Uri file = DocumentsContract.buildDocumentUriUsingTree(folder, id);
+            try (InputStream in = resolver().openInputStream(file); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                if (in == null) throw new IllegalStateException();
+                byte[] buffer = new byte[8192];
+                int n;
+                while ((n = in.read(buffer)) != -1) {
+                    if ((long) out.size() + n > MAX_BYTES) throw new IllegalStateException();
+                    out.write(buffer, 0, n);
+                }
+                JSObject result = new JSObject();
+                result.put("content", new String(out.toByteArray(), StandardCharsets.UTF_8));
+                call.resolve(result);
+            }
+        } catch (Exception ex) {
+            call.reject("Impossible de relire cette sauvegarde (fichier inaccessible ou trop volumineux).");
+        }
     }
 
     @PluginMethod

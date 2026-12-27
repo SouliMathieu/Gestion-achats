@@ -70,3 +70,13 @@ Avant de diffuser : tester sur un Android réel la création de données,
 l'export dans Documents, une mise à jour installée par-dessus avec le même
 certificat, puis la restauration à partir du fichier externe dans un environnement
 de test. Ne jamais tester la désinstallation sur les seules données réelles.
+
+## Version 1.3 : historique et catégories
+La page Sauvegardes affiche les fichiers réels du dossier choisi Android, du plus récent
+au plus ancien. « Vérifier / restaurer » relit le fichier et contrôle sa structure ainsi
+que son empreinte avant d'afficher les quantités. Une restauration remplace les données ;
+elle crée aussi une copie externe préalable si le dossier est autorisé. Les fichiers
+ne sont jamais supprimés automatiquement. Les sauvegardes v3 incluent le catalogue
+de catégories (même inutilisées), et les fichiers v1/v2 restent importables avec
+reconstruction des catégories d'origine. Après une mise à jour depuis 1.2, vérifier
+l'archivage, les catégories et la sauvegarde existante avant toute restauration.

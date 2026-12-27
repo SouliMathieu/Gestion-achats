@@ -18,23 +18,13 @@
         ></ion-searchbar>
       </ion-toolbar>
       <ion-toolbar>
-        <ion-segment v-model="selectedCategorie" @ionChange="filterArticles">
-          <ion-segment-button value="">
-            <ion-label>Tous</ion-label>
-          </ion-segment-button>
-          <ion-segment-button value="habits">
-            <ion-label>Habits</ion-label>
-          </ion-segment-button>
-          <ion-segment-button value="sacs">
-            <ion-label>Sacs</ion-label>
-          </ion-segment-button>
-          <ion-segment-button value="chaussures">
-            <ion-label>Chaussures</ion-label>
-          </ion-segment-button>
-          <ion-segment-button value="accessoires">
-            <ion-label>Accessoires</ion-label>
-          </ion-segment-button>
-        </ion-segment>
+        <ion-item lines="none">
+          <ion-select label="Catégorie" v-model="selectedCategorie">
+            <ion-select-option value="">Toutes</ion-select-option>
+            <ion-select-option v-for="category in categoryOptions" :key="category" :value="category">{{ category }}</ion-select-option>
+          </ion-select>
+          <ion-button slot="end" fill="outline" @click="isCategoryModalOpen = true">Gérer</ion-button>
+        </ion-item>
       </ion-toolbar>
     </ion-header>
 
@@ -86,6 +76,24 @@
       </ion-fab>
     </ion-content>
 
+    <ion-modal :is-open="isCategoryModalOpen" @didDismiss="isCategoryModalOpen = false">
+      <ion-header><ion-toolbar color="primary">
+        <ion-title>Catégories d’articles</ion-title>
+        <ion-buttons slot="end"><ion-button @click="isCategoryModalOpen = false">Fermer</ion-button></ion-buttons>
+      </ion-toolbar></ion-header>
+      <ion-content class="ion-padding">
+        <ion-button expand="block" :disabled="categoryBusy" @click="promptCategory()"><ion-icon slot="start" :icon="addOutline"/> Nouvelle catégorie</ion-button>
+        <ion-list>
+          <ion-item v-for="category in categories" :key="category.id">
+            <ion-label class="ion-text-wrap"><h2>{{ category.nom }}</h2><p>{{ articles.filter(a => a.categorie === category.nom).length }} article(s)</p></ion-label>
+            <ion-button slot="end" fill="clear" :disabled="categoryBusy" aria-label="Renommer la catégorie" @click="promptCategory(category)"><ion-icon :icon="createOutline"/></ion-button>
+            <ion-button slot="end" color="danger" fill="clear" :disabled="categoryBusy" aria-label="Supprimer la catégorie" @click="confirmCategoryDelete(category)"><ion-icon :icon="trashOutline"/></ion-button>
+          </ion-item>
+        </ion-list>
+        <p>Renommer une catégorie met à jour les articles associés. Pour supprimer une catégorie utilisée, réaffectez d’abord ses articles.</p>
+      </ion-content>
+    </ion-modal>
+
     <!-- Modal Ajout/Edition -->
     <ion-modal :is-open="isModalOpen" @didDismiss="closeModal">
       <ion-header>
@@ -115,11 +123,9 @@
                 v-model="formData.categorie"
                 required
               >
-                <ion-select-option value="habits">Habits</ion-select-option>
-                <ion-select-option value="sacs">Sacs</ion-select-option>
-                <ion-select-option value="chaussures">Chaussures</ion-select-option>
-                <ion-select-option value="accessoires">Accessoires</ion-select-option>
+                <ion-select-option v-for="category in categoryOptions" :key="category" :value="category">{{ category }}</ion-select-option>
               </ion-select>
+              <ion-button slot="end" fill="clear" type="button" @click="promptCategory()">Ajouter</ion-button>
             </ion-item>
 
             <ion-item>
@@ -240,12 +246,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue';
+import { ref, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { onIonViewWillEnter } from '@ionic/vue';
 import {
   IonPage, IonHeader, IonToolbar, IonTitle, IonContent, IonButtons, IonButton,
-  IonIcon, IonSearchbar, IonSegment, IonSegmentButton, IonLabel, IonList,
+  IonIcon, IonSearchbar, IonLabel, IonList,
   IonItem, IonItemSliding, IonItemOptions, IonItemOption, IonThumbnail,
   IonBadge, IonFab, IonFabButton, IonModal, IonInput, IonTextarea,
   IonSelect, IonSelectOption, IonRefresher, IonRefresherContent,
@@ -255,6 +261,7 @@ import {
   addOutline, createOutline, trashOutline, cubeOutline, cameraOutline, closeCircleOutline
 } from 'ionicons/icons';
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
+import type { ArticleCategory } from '@/services/categories';
 import DatabaseService from '@/services/database.service';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -264,6 +271,11 @@ const articles = ref<any[]>([]);
 const fournisseurs = ref<any[]>([]);
 const searchText = ref('');
 const selectedCategorie = ref('');
+const categories = ref<ArticleCategory[]>([]);
+const isCategoryModalOpen = ref(false);
+const categoryBusy = ref(false);
+const categoryOptions = computed(() => [...new Set([...categories.value.map(row => row.nom), ...articles.value.map(row => row.categorie).filter(Boolean)])].sort((a,b) => a.localeCompare(b,'fr')));
+
 const isModalOpen = ref(false);
 const editingArticle = ref<any>(null);
 
@@ -327,6 +339,56 @@ const loadArticles = async () => {
   articles.value = await DatabaseService.getArticles();
 };
 
+const loadCategories = async () => { categories.value = await DatabaseService.getCategories(); };
+const categoryNotice = async (message: string, color = 'success') => {
+  const toast = await toastController.create({message,color,duration:3500});
+  await toast.present();
+};
+const promptCategory = async (category?: ArticleCategory) => {
+  const alert = await alertController.create({
+    header: category ? 'Renommer la catégorie' : 'Nouvelle catégorie',
+    inputs: [{name:'nom',type:'text',placeholder:'Nom de la catégorie',value:category?.nom ?? '',attributes:{maxlength:100}}],
+    buttons:[{text:'Annuler',role:'cancel'},{text:'Enregistrer',handler:(data) => { void saveCategory(data.nom, category); }}]
+  });
+  await alert.present();
+};
+const saveCategory = async (value: string, category?: ArticleCategory) => {
+  if (categoryBusy.value) return;
+  categoryBusy.value = true;
+  try {
+    if (category) {
+      await DatabaseService.renameCategory(category.id,value);
+      const updated = (await DatabaseService.getCategories()).find(row => row.id === category.id);
+      if (updated && selectedCategorie.value === category.nom) selectedCategorie.value = updated.nom;
+      if (updated && formData.value.categorie === category.nom) formData.value.categorie = updated.nom;
+    } else {
+      const created = await DatabaseService.createCategory(value);
+      if (isModalOpen.value) formData.value.categorie = created.nom;
+    }
+    await loadCategories(); await loadArticles();
+    await categoryNotice('Catégorie enregistrée.');
+  } catch (error) { await categoryNotice(error instanceof Error ? error.message : 'Échec de l’enregistrement.', 'danger'); }
+  finally { categoryBusy.value = false; }
+};
+const confirmCategoryDelete = async (category: ArticleCategory) => {
+  const alert = await alertController.create({
+    header:'Supprimer cette catégorie ?', message:'Seules les catégories non utilisées peuvent être supprimées.',
+    buttons:[{text:'Annuler',role:'cancel'},{text:'Supprimer',role:'destructive',handler:()=>{void removeCategory(category);}}]
+  });
+  await alert.present();
+};
+const removeCategory = async (category: ArticleCategory) => {
+  if (categoryBusy.value) return;
+  categoryBusy.value = true;
+  try {
+    await DatabaseService.deleteCategory(category.id);
+    if (selectedCategorie.value === category.nom) selectedCategorie.value = '';
+    if (formData.value.categorie === category.nom) formData.value.categorie = '';
+    await loadCategories();
+    await categoryNotice('Catégorie supprimée.');
+  } catch (error) { await categoryNotice(error instanceof Error ? error.message : 'Suppression impossible.', 'warning'); }
+  finally { categoryBusy.value = false; }
+};
 const loadFournisseurs = async () => {
   fournisseurs.value = await DatabaseService.getFournisseurs();
 };
@@ -335,13 +397,8 @@ const handleSearch = () => {
   // Le computed s'occupe du filtrage
 };
 
-const filterArticles = () => {
-  // Le computed s'occupe du filtrage
-};
-
 const handleRefresh = async (event: any) => {
-  await loadArticles();
-  event.target.complete();
+  try { await loadArticles(); await loadCategories(); } finally { event.target.complete(); }
 };
 
 // Ferme le tiroir de glissement (ion-item-sliding) avant toute action ;
@@ -448,6 +505,7 @@ const removePhoto = (index: number) => {
 
 const saveArticle = async () => {
   try {
+    if (!formData.value.categorie || !categoryOptions.value.includes(formData.value.categorie)) throw new Error('Sélectionnez une catégorie.');
     const articleData = {
       id: editingArticle.value?.id || uuidv4(),
       nom: formData.value.nom,
@@ -483,7 +541,7 @@ const saveArticle = async () => {
   } catch (error) {
     console.error('Erreur sauvegarde:', error);
     const toast = await toastController.create({
-      message: 'Erreur lors de l\'enregistrement',
+      message: error instanceof Error ? error.message : 'Erreur lors de l\'enregistrement',
       duration: 2000,
       color: 'danger'
     });
@@ -532,23 +590,14 @@ const viewArticle = (id: string) => {
   router.push(`/articles/${id}`);
 };
 
-onMounted(async () => {
-  await loadArticles();
-  await loadFournisseurs();
-});
-
-onIonViewWillEnter(() => {
+onIonViewWillEnter(async () => {
+  await loadArticles(); await loadCategories(); await loadFournisseurs();
   const articleToEditStr = sessionStorage.getItem('editingArticle');
   if (articleToEditStr) {
     sessionStorage.removeItem('editingArticle');
     const articleData = JSON.parse(articleToEditStr);
-    
-    setTimeout(() => {
-      const articleToEdit = articles.value.find(a => a.id === articleData.id);
-      if (articleToEdit) {
-        editArticle(articleToEdit);
-      }
-    }, 200);
+    const articleToEdit = articles.value.find(a => a.id === articleData.id);
+    if (articleToEdit) editArticle(articleToEdit);
   }
 });
 </script>
