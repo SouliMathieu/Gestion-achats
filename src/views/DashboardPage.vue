@@ -47,7 +47,7 @@
             <div class="stat-icon">💰</div>
             <div v-if="stats.totalAchats.length > 0">
               <h2 v-for="total in stats.totalAchats" :key="total.devise">
-                {{ total.total.toFixed(0) }} {{ total.devise }}
+                {{ Number(total.total).toFixed(Number.isInteger(Number(total.total)) ? 0 : 2) }} {{ total.devise }}
               </h2>
             </div>
             <h2 v-else>0</h2>
@@ -55,6 +55,43 @@
           </ion-card-content>
         </ion-card>
       </div>
+
+      <!-- Actions rapides -->
+      <ion-card>
+        <ion-card-header>
+          <ion-card-title>Actions rapides</ion-card-title>
+        </ion-card-header>
+        <ion-card-content>
+          <div class="quick-actions">
+            <ion-button expand="block" @click="quickCreate('/articles')">
+              <ion-icon slot="start" :icon="addOutline"></ion-icon>
+              Nouvel article
+            </ion-button>
+            <ion-button expand="block" @click="quickCreate('/commandes')">
+              <ion-icon slot="start" :icon="cartOutline"></ion-icon>
+              Nouvelle commande
+            </ion-button>
+            <ion-button expand="block" fill="outline" @click="goTo('/rapports')">Rapports d’achats</ion-button>
+            <ion-button expand="block" fill="outline" @click="goTo('/commandes/archivees')">Commandes archivées</ion-button>
+            <ion-button expand="block" fill="outline" @click="goTo('/sauvegardes')">
+              <ion-icon slot="start" :icon="cloudDownloadOutline"></ion-icon>
+              Sauvegarde et restauration
+            </ion-button>
+          </div>
+        </ion-card-content>
+      </ion-card>
+      <ion-card>
+        <ion-card-header><ion-card-title>Analyse des achats</ion-card-title><ion-card-subtitle>Période, fournisseur et devises · archives exclues</ion-card-subtitle></ion-card-header>
+        <ion-card-content><PurchaseAnalytics :orders="allOrders" :suppliers="suppliers" @reports="openReports"/></ion-card-content>
+      </ion-card>
+      <ion-card>
+        <ion-card-header><ion-card-title>Sauvegarde</ion-card-title></ion-card-header>
+        <ion-card-content>
+          <p v-if="backupInfo">{{ backupInfo }}</p>
+          <p v-else>Vérifiez régulièrement votre dernière copie externe.</p>
+          <ion-button size="small" fill="outline" @click="goTo('/sauvegardes')">Gérer les sauvegardes</ion-button>
+        </ion-card-content>
+      </ion-card>
 
       <!-- Commandes récentes -->
       <ion-card>
@@ -72,7 +109,7 @@
               <ion-label>
                 <h2>{{ commande.numero }}</h2>
                 <p>{{ formatDate(commande.date_commande || commande.dateCommande) }}</p>
-                <h3>{{ commande.cout_total || commande.coutTotal }} {{ commande.devise }}</h3>
+                <h3>{{ commande.cout_total ?? commande.coutTotal }} {{ commande.devise }}</h3>
               </ion-label>
               <ion-badge slot="end" :color="getStatusColor(commande.statut)">
                 {{ getStatusLabel(commande.statut) }}
@@ -106,29 +143,6 @@
           <p v-else class="ion-text-center">Aucun achat pour cette sélection.</p>
         </ion-card-content>
       </ion-card>
-      <!-- Actions rapides -->
-      <ion-card>
-        <ion-card-header>
-          <ion-card-title>Actions rapides</ion-card-title>
-        </ion-card-header>
-        <ion-card-content>
-          <div class="quick-actions">
-            <ion-button expand="block" @click="goTo('/articles')">
-              <ion-icon slot="start" :icon="addOutline"></ion-icon>
-              Nouvel article
-            </ion-button>
-            <ion-button expand="block" @click="goTo('/commandes')">
-              <ion-icon slot="start" :icon="cartOutline"></ion-icon>
-              Nouvelle commande
-            </ion-button>
-            <ion-button expand="block" fill="outline" @click="goTo('/commandes/archivees')">Commandes archivées</ion-button>
-            <ion-button expand="block" fill="outline" @click="goTo('/sauvegardes')">
-              <ion-icon slot="start" :icon="cloudDownloadOutline"></ion-icon>
-              Sauvegarde et restauration
-            </ion-button>
-          </div>
-        </ion-card-content>
-      </ion-card>
     </ion-content>
   </ion-page>
 </template>
@@ -144,6 +158,10 @@ import {
 import {
   refreshOutline, addOutline, cartOutline, cloudDownloadOutline
 } from 'ionicons/icons';
+import PurchaseAnalytics from '@/components/PurchaseAnalytics.vue';
+import type { PurchaseFilters } from '@/services/purchase-analytics';
+import { backupService } from '@/services/backup.service';
+import { hasExternalBackup } from '@/services/external-backup';
 import DatabaseService from '@/services/database.service';
 
 const router = useRouter();
@@ -155,6 +173,10 @@ const stats = ref({
   totalAchats: [] as any[]
 });
 
+const allOrders = ref<any[]>([]);
+const backupInfo = ref('');
+const openReports=(filters:PurchaseFilters)=>router.push({path:'/rapports',query:{...filters}});
+const quickCreate=(path:string)=>router.push({path,query:{new:'1'}});
 const recentCommandes = ref<any[]>([]);
 const supplierTotals = ref<any[]>([]);
 const suppliers = ref<any[]>([]);
@@ -208,13 +230,15 @@ const getStatusLabel = (statut: string) => {
 };
 
 const refresh = async () => {
-  await loadStats(); await loadRecentCommandes(); supplierTotals.value = await DatabaseService.getSupplierPurchaseTotals(); suppliers.value = await DatabaseService.getFournisseurs();
+  await loadStats(); await loadRecentCommandes(); supplierTotals.value = await DatabaseService.getSupplierPurchaseTotals(); suppliers.value = await DatabaseService.getFournisseurs(); allOrders.value = await DatabaseService.getCommandes();
+  if (hasExternalBackup()) {
+    try { const status=await backupService.getExternalStatus(); backupInfo.value=status.lastError || (status.lastSavedAt ? 'Dernière copie externe vérifiée : '+new Date(status.lastSavedAt).toLocaleString('fr-FR') : 'Aucune copie externe vérifiée.'); } catch { backupInfo.value='Vérification de la sauvegarde indisponible.'; }
+  }
   if (selectedSupplier.value && !suppliers.value.some(row => row.id === selectedSupplier.value)) selectedSupplier.value = '';
 };
 
 const handleRefresh = async (event: any) => {
-  await refresh();
-  event.target.complete();
+  try { await refresh(); } finally { event.target.complete(); }
 };
 
 const goTo = (path: string) => {

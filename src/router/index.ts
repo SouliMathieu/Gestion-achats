@@ -43,6 +43,7 @@ const routes: Array<RouteRecordRaw> = [
     component: () => import('@/views/CommandeDetailPage.vue')
   },
   { path: '/commandes/archivees', component: () => import('@/views/ArchivedCommandesPage.vue') },
+  { path: '/rapports', component: () => import('@/views/ReportsPage.vue') },
   {
     path: '/sauvegardes',
     component: () => import('@/views/BackupPage.vue')

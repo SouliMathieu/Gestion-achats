@@ -8,6 +8,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(ExternalBackupPlugin.class);
         registerPlugin(SupplierMapsPlugin.class);
+        registerPlugin(DocumentExportPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

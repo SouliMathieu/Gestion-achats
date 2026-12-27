@@ -17,7 +17,12 @@
     <ion-content v-if="article">
       <!-- Photos -->
       <div class="photos-carousel" v-if="photos.length > 0">
-        <img :src="photos[0]" />
+        <img :src="photos[photoIndex]" :alt="'Photo ' + (photoIndex+1) + ' de ' + article.nom" />
+        <div v-if="photos.length>1" class="photo-nav">
+          <ion-button size="small" fill="outline" :disabled="photoIndex===0" @click="photoIndex--">Précédente</ion-button>
+          <span>{{ photoIndex+1 }} / {{ photos.length }}</span>
+          <ion-button size="small" fill="outline" :disabled="photoIndex===photos.length-1" @click="photoIndex++">Suivante</ion-button>
+        </div>
       </div>
       <div class="no-photo" v-else>
         <ion-icon :icon="imageOutline" size="large"></ion-icon>
@@ -149,6 +154,7 @@ const router = useRouter();
 const article = ref<any>(null);
 const fournisseur = ref<any>(null);
 const photos = ref<string[]>([]);
+const photoIndex=ref(0);
 
 const getStatutColor = (statut: string) => {
   const colors: any = {
@@ -181,6 +187,7 @@ const formatDate = (dateStr: string) => {
 };
 
 const loadArticle = async () => {
+  photoIndex.value=0;
   const id = route.params.id as string;
   photos.value = []; fournisseur.value = null;
   const articles = await DatabaseService.getArticles();
@@ -247,19 +254,20 @@ onIonViewWillEnter(loadArticle);
 </script>
 
 <style scoped>
+.photo-nav{display:flex;align-items:center;justify-content:center;gap:10px;padding:8px}
 .photos-carousel {
-  height: 300px;
+  min-height: 240px;
   background: var(--ion-color-light);
 }
 
 .photos-carousel img {
   width: 100%;
-  height: 100%;
+  height: 260px;
   object-fit: contain;
 }
 
 .no-photo {
-  height: 300px;
+  min-height: 240px;
   display: flex;
   flex-direction: column;
   align-items: center;
