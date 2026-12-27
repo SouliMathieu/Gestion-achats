@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { notifyNativeDataChanged } from './database-events';
 import { CapacitorSQLite, SQLiteConnection, SQLiteDBConnection } from '@capacitor-community/sqlite';
 
 import { initializeNativeDatabase, type InitializationReport, type NativeConnections } from './database-initialization';
@@ -93,6 +94,7 @@ export class DatabaseService {
         article.fournisseurId, serializePhotos(article.photos), article.statut,
         article.notes, article.dateCreation, article.dateModification
       ]);
+      notifyNativeDataChanged();
     }
   }
 
@@ -160,6 +162,7 @@ export class DatabaseService {
       {key:'photos',column:'photos',transform:serializePhotos}, {key:'statut',column:'statut'}, {key:'notes',column:'notes'}
     ], modifiedAt);
     await this.db.run('UPDATE articles SET ' + update.assignments.join(',') + ' WHERE id=?', [...update.values,id]);
+    notifyNativeDataChanged();
   }
 
   async deleteArticle(id: string) {
@@ -178,6 +181,7 @@ export class DatabaseService {
         throw new Error('Suppression refusée : cet article est utilisé dans au moins une commande.');
       }
       await this.db.run('DELETE FROM articles WHERE id = ?', [id]);
+      notifyNativeDataChanged();
     }
   }
 
@@ -202,6 +206,7 @@ export class DatabaseService {
         fournisseur.telephone, fournisseur.reseauxSociaux, fournisseur.articlesPrincipaux,
         fournisseur.notes, fournisseur.dateCreation, fournisseur.dateModification
       ]);
+      notifyNativeDataChanged();
     }
   }
 
@@ -256,6 +261,7 @@ export class DatabaseService {
       {key:'articlesPrincipaux',legacy:'articles_principaux',column:'articles_principaux'}, {key:'notes',column:'notes'}
     ], modifiedAt);
     await this.db.run('UPDATE fournisseurs SET ' + update.assignments.join(',') + ' WHERE id=?', [...update.values,id]);
+    notifyNativeDataChanged();
   }
 
   async deleteFournisseur(id: string) {
@@ -279,6 +285,7 @@ export class DatabaseService {
         throw new Error('Suppression refusée : ce fournisseur est associé à des articles ou à des commandes.');
       }
       await this.db.run('DELETE FROM fournisseurs WHERE id = ?', [id]);
+      notifyNativeDataChanged();
     }
   }
 
@@ -305,6 +312,7 @@ export class DatabaseService {
         transport.dureeTrajet, transport.modeTarification, transport.grilleTarifaire,
         transport.services, transport.notes, transport.dateCreation, transport.dateModification
       ]);
+      notifyNativeDataChanged();
     }
   }
 
@@ -361,6 +369,7 @@ export class DatabaseService {
       {key:'services',column:'services'}, {key:'notes',column:'notes'}
     ], modifiedAt);
     await this.db.run('UPDATE transport SET ' + update.assignments.join(',') + ' WHERE id=?', [...update.values,id]);
+    notifyNativeDataChanged();
   }
 
   async deleteTransport(id: string) {
@@ -379,6 +388,7 @@ export class DatabaseService {
         throw new Error('Suppression refusée : ce transport est associé à une commande.');
       }
       await this.db.run('DELETE FROM transport WHERE id = ?', [id]);
+      notifyNativeDataChanged();
     }
   }
 
@@ -420,6 +430,7 @@ export class DatabaseService {
           `, [ligne.id, commande.id, ligne.articleId, ligne.quantite, ligne.prixUnitaire, ligne.devise], false);
         }
         await this.db.commitTransaction();
+        notifyNativeDataChanged();
       } catch (error) {
         await this.db.rollbackTransaction();
         throw error;
@@ -502,6 +513,7 @@ export class DatabaseService {
         }
       }
       await this.db.commitTransaction();
+      notifyNativeDataChanged();
     } catch (error) {
       await this.db.rollbackTransaction();
       throw error;
@@ -513,12 +525,14 @@ export class DatabaseService {
     if(this.isWeb){const rows=JSON.parse(localStorage.getItem('commandes')||'[]');const i=rows.findIndex((x:any)=>x.id===id);if(i<0)throw new Error('Commande introuvable.');if(rows[i].archivee===true||rows[i].archivee===1)return;rows[i]={...rows[i],archivee:true,date_archivage:at};writeWebTransaction(localStorage,[{key:'commandes',value:JSON.stringify(rows)}]);return;}
     if(!this.db)throw new Error('Connexion SQLite indisponible.');
     await this.db.run('UPDATE commandes SET archivee=1,date_archivage=?,date_modification=? WHERE id=? AND archivee=0',[at,at,id]);
+    notifyNativeDataChanged();
   }
   async restoreCommande(id:string){
     await this.initDatabase();
     if(this.isWeb){const rows=JSON.parse(localStorage.getItem('commandes')||'[]');const i=rows.findIndex((x:any)=>x.id===id);if(i<0)throw new Error('Commande introuvable.');rows[i]={...rows[i],archivee:false,date_archivage:null};writeWebTransaction(localStorage,[{key:'commandes',value:JSON.stringify(rows)}]);return;}
     if(!this.db)throw new Error('Connexion SQLite indisponible.');
     await this.db.run('UPDATE commandes SET archivee=0,date_archivage=NULL,date_modification=? WHERE id=?',[new Date().toISOString(),id]);
+    notifyNativeDataChanged();
   }
   async getArchivedCommandes(){return this.getCommandes({archived:true});}
   async updateCommandeStatus(id: string, statut: string) {
@@ -540,6 +554,7 @@ export class DatabaseService {
       if (!this.db) throw new Error('Connexion SQLite indisponible.');
       await this.db.run('DELETE FROM commande_lignes WHERE commande_id = ?', [id]);
       await this.db.run('DELETE FROM commandes WHERE id = ?', [id]);
+      notifyNativeDataChanged();
     }
   }
 
@@ -627,6 +642,7 @@ export class DatabaseService {
         throw new Error('Le contrôle d’intégrité SQLite a échoué. La restauration a été annulée.');
       }
       await this.db.commitTransaction();
+      notifyNativeDataChanged();
     } catch (error) {
       try {
         const active = await this.db.isTransactionActive();

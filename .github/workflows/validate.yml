@@ -39,3 +39,26 @@ jobs:
 
       - name: Electron renderer build
         run: npx vite build --mode electron --base=./
+
+  validate-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+      - run: npm ci --ignore-scripts
+        env:
+          CYPRESS_INSTALL_BINARY: 0
+      - run: npx vite build && npx cap sync android
+      - name: Compile Android for validation only (no APK published)
+        working-directory: android
+        run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon

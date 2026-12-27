@@ -1,14 +1,14 @@
 name: Build Android APK & Desktop
 
 on:
-  # The APK is built only from the protected production branch or the one-time
-  # final validation branch. Feature-branch pushes run validation.yml instead.
+  # Only main can publish an installable APK signed with the permanent key.
   push:
-    branches: [ main, release/global-test-apk ]
+    branches: [ main ]
   workflow_dispatch: {}
 
 jobs:
   build-android:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
 
     steps:
@@ -57,15 +57,43 @@ jobs:
       - name: Grant execute permission to gradlew
         run: chmod +x android/gradlew
 
-      - name: Build debug APK
+      - name: Build permanently signed APK
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          EXPECTED_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for var in KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD EXPECTED_CERT_SHA256; do
+            if [[ -z "${!var:-}" ]]; then
+              echo "::error::Permanent Android signing configuration missing ($var). No installable APK will be published."
+              exit 1
+            fi
+          done
+          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/afriki-signing.jks"
+          trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
+          ./gradlew assembleRelease --no-daemon
+          apk="app/build/outputs/apk/release/app-release.apk"
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          cert=$("$signer" verify --print-certs "$apk" | awk -F ': ' '/Signer #1 certificate SHA-256 digest/ { print $2 }')
+          normalize() { tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]'; }
+          if [[ -z "$cert" || "$(printf '%s' "$cert" | normalize)" != "$(printf '%s' "$EXPECTED_CERT_SHA256" | normalize)" ]]; then
+            echo "::error::Signing certificate differs from the pinned Afriki certificate. No APK will be published."
+            exit 1
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: afriki-achats-signed-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
 
   build-desktop:
     strategy:

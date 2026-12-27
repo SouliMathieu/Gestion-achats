@@ -17,9 +17,23 @@
         </ion-card-header>
         <ion-card-content>
           <p>La sauvegarde contient les articles, fournisseurs, transports, commandes et lignes de commande.</p>
+          <template v-if="isAndroid">
+            <p>Sur Android, choisissez un dossier partagé (par exemple Documents/Afriki Achats). Les fichiers JSON y restent même après la désinstallation.</p>
+            <p v-if="externalStatus?.configured"><strong>Dossier :</strong> {{ externalStatus.folder }}</p>
+            <p v-if="externalStatus?.lastSavedAt"><strong>Dernière copie externe vérifiée :</strong> {{ formatDate(externalStatus.lastSavedAt) }}<br>{{ externalStatus.lastFile }} · {{ externalStatus.lastRecords ?? 0 }} enregistrements</p>
+            <p v-else>Aucune copie externe vérifiée.</p>
+            <ion-button fill="clear" size="small" :disabled="busy" @click="refreshExternal">Vérifier la dernière copie</ion-button>
+            <p v-if="externalStatus?.lastError" role="alert" style="color: var(--ion-color-danger)">{{ externalStatus.lastError }}</p>
+            <ion-button expand="block" fill="outline" :disabled="busy" @click="configureExternal">
+              {{ externalStatus?.configured ? 'Changer le dossier de sauvegarde' : 'Choisir un dossier et activer les copies automatiques' }}
+            </ion-button>
+            <ion-button v-if="externalStatus?.configured" expand="block" fill="clear" size="small" :disabled="busy" @click="disableExternal">
+              Désactiver les copies externes automatiques
+            </ion-button>
+          </template>
           <ion-button expand="block" :disabled="busy" @click="createAndExport">
             <ion-icon slot="start" :icon="downloadOutline"></ion-icon>
-            Créer et télécharger
+            {{ isAndroid ? 'Créer une copie externe vérifiée' : 'Créer et télécharger' }}
           </ion-button>
         </ion-card-content>
       </ion-card>
@@ -88,7 +102,7 @@
         <ion-card-content>
           <ion-icon :icon="informationCircleOutline" color="primary"></ion-icon>
           <strong>Important</strong>
-          <p>Les copies automatiques restent sur cet appareil. Pour protéger les données en cas de perte, de panne ou de réinitialisation du téléphone, téléchargez régulièrement une sauvegarde et conservez-la ailleurs (ordinateur, clé USB ou espace cloud).</p>
+          <p>Les copies automatiques locales restent sur cet appareil. Pour protéger les données en cas de perte, de panne ou de réinitialisation du téléphone, téléchargez régulièrement une sauvegarde et conservez-la ailleurs (ordinateur, clé USB ou espace cloud).</p>
           <p>Une restauration remplace les données actuelles. Vérifiez le fichier et les quantités avant de confirmer.</p>
         </ion-card-content>
       </ion-card>
@@ -97,10 +111,10 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { ref } from 'vue';
 import {
   IonPage, IonHeader, IonToolbar, IonTitle, IonButtons, IonBackButton, IonContent,
-  IonCard, IonCardHeader, IonCardTitle, IonCardSubtitle, IonCardContent, IonButton,
+  IonCard, IonCardHeader, IonCardTitle, IonCardSubtitle, IonCardContent, IonButton, onIonViewWillEnter,
   IonIcon, IonItem, IonLabel, IonList, IonNote, alertController, toastController
 } from '@ionic/vue';
 import {
@@ -108,8 +122,11 @@ import {
   refreshOutline, informationCircleOutline
 } from 'ionicons/icons';
 import { backupService, type BackupDocument, type BackupValidation } from '@/services/backup.service';
+import { hasExternalBackup, type ExternalBackupStatus } from '@/services/external-backup';
 
 const busy = ref(false);
+const isAndroid = hasExternalBackup();
+const externalStatus = ref<ExternalBackupStatus | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const pending = ref<{doc: BackupDocument; report: BackupValidation} | null>(null);
 const snapshots = ref<Array<BackupValidation & {id:string}>>([]);
@@ -128,17 +145,51 @@ const notify = async (message: string, color: 'success'|'warning'|'danger' = 'su
   await toast.present();
 };
 
+const refreshExternal = async () => {
+  if (!isAndroid) return;
+  try { externalStatus.value = await backupService.getExternalStatus(); }
+  catch { await notify('Impossible de vérifier les sauvegardes externes.', 'warning'); }
+};
+
+const configureExternal = async () => {
+  busy.value = true;
+  try {
+    if (!await backupService.selectExternalFolder()) return;
+    const doc = await backupService.createBackup();
+    const result = await backupService.exportFile(doc);
+    if (result === 'saved') await notify('Dossier configuré ; fichier enregistré et relu.');
+  } catch (error) {
+    await notify(error instanceof Error ? error.message : 'Configuration impossible.', 'danger');
+  } finally {
+    await refreshExternal();
+    busy.value = false;
+  }
+};
+
+const disableExternal = async () => {
+  busy.value = true;
+  try {
+    await backupService.disableExternalBackup();
+    await notify('Copies automatiques externes désactivées. Les fichiers existants sont conservés.');
+  } catch { await notify('Désactivation impossible.', 'danger'); }
+  finally {
+    await refreshExternal();
+    busy.value = false;
+  }
+};
+
 const createAndExport = async () => {
   busy.value = true;
   try {
     const doc = await backupService.createBackup();
     const result = await backupService.exportFile(doc);
-    if (result === 'shared') await notify('Sauvegarde vérifiée et partagée.');
+    if (result === 'saved') await notify('Sauvegarde enregistrée dans le dossier choisi, puis relue et vérifiée.');
+    else if (result === 'shared') await notify('Sauvegarde vérifiée et partagée.');
     else if (result === 'downloaded') await notify('Sauvegarde vérifiée. Le téléchargement a été lancé.');
     else await notify('Export annulé. Aucune donnée n’a été modifiée.', 'warning');
   } catch (error) {
     await notify(error instanceof Error ? error.message : 'Impossible de créer la sauvegarde.', 'danger');
-  } finally { busy.value = false; }
+  } finally { await refreshExternal(); busy.value = false; }
 };
 
 const chooseFile = () => fileInput.value?.click();
@@ -186,9 +237,11 @@ const performRestore = async () => {
 };
 
 const confirmSnapshotRestore = async (id: string) => {
+  const snapshot = snapshots.value.find(item => item.id === id);
+  const empty = snapshot && totalRows(snapshot.counts) === 0;
   const alert = await alertController.create({
     header: 'Restaurer cette copie ?',
-    message: 'Les données actuelles seront remplacées. Une copie de sécurité sera créée avant la restauration.',
+    message: empty ? 'Attention : cette copie contient 0 enregistrement. La restaurer videra les données actuelles. Une copie de sécurité sera créée avant la restauration.' : 'Les données actuelles seront remplacées. Une copie de sécurité sera créée avant la restauration.',
     buttons: [
       {text:'Annuler',role:'cancel'},
       {text:'Restaurer',role:'destructive',handler:()=>{ void performSnapshotRestore(id); }}
@@ -215,7 +268,7 @@ const loadSnapshots = async () => {
   catch (error) { await notify(error instanceof Error ? error.message : 'Lecture des copies automatiques impossible.', 'warning'); }
 };
 
-onMounted(loadSnapshots);
+onIonViewWillEnter(async () => { await loadSnapshots(); await refreshExternal(); });
 </script>
 
 <style scoped>
