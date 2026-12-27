@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   alert: vi.fn(),
   toast: vi.fn(),
   enter: [] as Array<() => unknown>,
-  route: { params: { id: 'C1' } },
+  route: { params: { id: 'C1' }, query: {} as Record<string,string> },
   router: { push: vi.fn(), replace: vi.fn() }
 }));
 
@@ -26,7 +26,7 @@ vi.mock('@ionic/vue', async () => {
     'IonPage', 'IonHeader', 'IonToolbar', 'IonTitle', 'IonContent', 'IonButtons',
     'IonBackButton', 'IonButton', 'IonIcon', 'IonCard', 'IonCardHeader', 'IonCardTitle',
     'IonCardSubtitle', 'IonCardContent', 'IonList', 'IonItem', 'IonLabel', 'IonNote', 'IonBadge',
-    'IonSelect', 'IonSelectOption', 'IonSpinner', 'IonSegment', 'IonSegmentButton',
+    'IonSelect', 'IonSelectOption', 'IonSearchbar', 'IonSpinner', 'IonSegment', 'IonSegmentButton',
     'IonListHeader', 'IonItemSliding', 'IonItemOptions', 'IonItemOption', 'IonFab',
     'IonFabButton', 'IonModal', 'IonInput', 'IonTextarea', 'IonRefresher', 'IonRefresherContent'
   ];
@@ -69,6 +69,7 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   mocks.enter.length = 0;
+  mocks.route.query = {};
   mocks.alert.mockReset().mockResolvedValue({ present: vi.fn() });
   mocks.toast.mockReset().mockResolvedValue({ present: vi.fn() });
   for (const table of TABLE_NAMES) localStorage.setItem(table, '[]');
@@ -136,6 +137,19 @@ describe('Archivage dans la fiche commande', () => {
     expect(dashboard.text()).toContain('370 MAD');
     expect(await DatabaseService.getCommandeById('C1')).toMatchObject({ archivee: false, date_archivage: null, statut: 'recue' });
     expect(localStorage.getItem('commande_lignes')).toBe(previousLines);
+  });
+
+  it('ouvre la liste filtrée depuis un fournisseur et exclut les autres commandes', async () => {
+    localStorage.setItem('fournisseurs', JSON.stringify([{id:'F1',nom:'Fournisseur A'},{id:'F2',nom:'Fournisseur B'}]));
+    const orders = JSON.parse(localStorage.getItem('commandes')!);
+    orders[1].fournisseurId = 'F2';
+    localStorage.setItem('commandes',JSON.stringify(orders));
+    mocks.route.query = {fournisseur:'F1'};
+    const active = open(CommandesPage);
+    await flushPromises();
+    expect(active.text()).toContain('CMD-ancienne');
+    expect(active.text()).not.toContain('CMD-active');
+    expect(active.text()).toContain('120.00 MAD');
   });
 
   it('reconnaît le format entier de SQLite et affiche la restauration', async () => {

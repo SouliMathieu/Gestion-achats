@@ -1,4 +1,6 @@
 import { Capacitor } from '@capacitor/core';
+import { categoryKey, validateCategoryName, type ArticleCategory } from './categories';
+import { v4 as uuidv4 } from 'uuid';
 import { notifyNativeDataChanged } from './database-events';
 import { CapacitorSQLite, SQLiteConnection, SQLiteDBConnection } from '@capacitor-community/sqlite';
 
@@ -68,6 +70,78 @@ export class DatabaseService {
     });
     this.initialization = pending;
     return pending;
+  }
+
+  // CATEGORY CATALOG — stored in the same backup and transactions as articles.
+  async getCategories(): Promise<ArticleCategory[]> {
+    await this.initDatabase();
+    const rows = this.isWeb ? JSON.parse(localStorage.getItem('categories') ?? '[]') :
+      (await this.db!.query('SELECT id, nom FROM categories')).values ?? [];
+    return rows.sort((a: ArticleCategory, b: ArticleCategory) => a.nom.localeCompare(b.nom, 'fr'));
+  }
+
+  async createCategory(value: string): Promise<ArticleCategory> {
+    const rows = await this.getCategories();
+    const nom = validateCategoryName(value);
+    if (rows.some(row => categoryKey(row.nom) === categoryKey(nom))) throw new Error('Cette catégorie existe déjà.');
+    const category = {id: uuidv4(), nom};
+    if (this.isWeb) localStorage.setItem('categories', JSON.stringify([...rows, category]));
+    else {
+      await this.db!.run('INSERT INTO categories (id, nom) VALUES (?, ?)', [category.id, nom]);
+      notifyNativeDataChanged();
+    }
+    return category;
+  }
+
+  async renameCategory(id: string, value: string): Promise<void> {
+    const rows = await this.getCategories();
+    const nom = validateCategoryName(value);
+    const category = rows.find(row => row.id === id);
+    if (!category) throw new Error('Catégorie introuvable.');
+    if (rows.some(row => row.id !== id && categoryKey(row.nom) === categoryKey(nom))) throw new Error('Cette catégorie existe déjà.');
+    if (this.isWeb) {
+      const articles = JSON.parse(localStorage.getItem('articles') ?? '[]');
+      writeWebTransaction(localStorage, [
+        {key: 'categories', value: JSON.stringify(rows.map(row => row.id === id ? {...row, nom} : row))},
+        {key: 'articles', value: JSON.stringify(articles.map((row: any) => row.categorie === category.nom ? {...row, categorie: nom} : row))}
+      ]);
+      return;
+    }
+    const db = this.db!;
+    await db.beginTransaction();
+    try {
+      await db.run('UPDATE categories SET nom = ? WHERE id = ?', [nom, id], false);
+      await db.run('UPDATE articles SET categorie = ? WHERE categorie = ?', [nom, category.nom], false);
+      await db.commitTransaction();
+      notifyNativeDataChanged();
+    } catch (error) {
+      if ((await db.isTransactionActive()).result) await db.rollbackTransaction();
+      throw error;
+    }
+  }
+
+  async deleteCategory(id: string): Promise<void> {
+    const rows = await this.getCategories();
+    const category = rows.find(row => row.id === id);
+    if (!category) throw new Error('Catégorie introuvable.');
+    if (this.isWeb) {
+      const articles = JSON.parse(localStorage.getItem('articles') ?? '[]');
+      if (articles.some((row: any) => row.categorie === category.nom)) throw new Error('Réaffectez les articles de cette catégorie avant de la supprimer.');
+      localStorage.setItem('categories', JSON.stringify(rows.filter(row => row.id !== id)));
+      return;
+    }
+    const db = this.db!;
+    await db.beginTransaction();
+    try {
+      const result = await db.query('SELECT COUNT(*) AS count FROM articles WHERE categorie = ?', [category.nom]);
+      if (Number(result.values?.[0]?.count ?? 0) > 0) throw new Error('Réaffectez les articles de cette catégorie avant de la supprimer.');
+      await db.run('DELETE FROM categories WHERE id = ?', [id], false);
+      await db.commitTransaction();
+      notifyNativeDataChanged();
+    } catch (error) {
+      if ((await db.isTransactionActive()).result) await db.rollbackTransaction();
+      throw error;
+    }
   }
 
   // ARTICLES
@@ -559,7 +633,7 @@ export class DatabaseService {
   }
 
   /**
-   * Export brut des cinq collections, sans normalisation métier.
+   * Export brut des collections, sans normalisation métier.
    * Les alias et champs historiques Web sont volontairement conservés.
    */
   async exportBackupTables(): Promise<{storage: 'sqlite' | 'localStorage'; tables: Record<TableName, any[]>}> {
@@ -594,7 +668,7 @@ export class DatabaseService {
   }
 
   /**
-   * Remplace les cinq collections en une seule opération transactionnelle.
+   * Remplace les collections en une seule opération transactionnelle.
    * Les données doivent déjà avoir été contrôlées et adaptées au schéma SQLite.
    */
   async replaceBackupTables(tables: Record<TableName, any[]>): Promise<void> {
@@ -612,8 +686,8 @@ export class DatabaseService {
     }
 
     if (!this.db) throw new Error('Connexion SQLite indisponible.');
-    const deleteOrder: TableName[] = ['commande_lignes', 'commandes', 'articles', 'transport', 'fournisseurs'];
-    const insertOrder: TableName[] = ['fournisseurs', 'transport', 'articles', 'commandes', 'commande_lignes'];
+    const deleteOrder: TableName[] = ['commande_lignes', 'commandes', 'articles', 'transport', 'fournisseurs', 'categories'];
+    const insertOrder: TableName[] = ['categories', 'fournisseurs', 'transport', 'articles', 'commandes', 'commande_lignes'];
     const quote = (identifier: string) => '"' + identifier.replace(/"/g, '""') + '"';
 
     await this.db.beginTransaction();

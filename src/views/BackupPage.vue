@@ -13,16 +13,16 @@
       <ion-card>
         <ion-card-header>
           <ion-card-title>Créer une sauvegarde</ion-card-title>
-          <ion-card-subtitle>Exporter les cinq collections de l’application dans un fichier JSON vérifié.</ion-card-subtitle>
+          <ion-card-subtitle>Exporter les six collections de l’application dans un fichier JSON vérifié.</ion-card-subtitle>
         </ion-card-header>
         <ion-card-content>
-          <p>La sauvegarde contient les articles, fournisseurs, transports, commandes et lignes de commande.</p>
+          <p>La sauvegarde contient les articles, fournisseurs, transports, commandes lignes de commande et catégories.</p>
           <template v-if="isAndroid">
             <p>Sur Android, choisissez un dossier partagé (par exemple Documents/Afriki Achats). Les fichiers JSON y restent même après la désinstallation.</p>
             <p v-if="externalStatus?.configured"><strong>Dossier :</strong> {{ externalStatus.folder }}</p>
             <p v-if="externalStatus?.lastSavedAt"><strong>Dernière copie externe vérifiée :</strong> {{ formatDate(externalStatus.lastSavedAt) }}<br>{{ externalStatus.lastFile }} · {{ externalStatus.lastRecords ?? 0 }} enregistrements</p>
             <p v-else>Aucune copie externe vérifiée.</p>
-            <ion-button fill="clear" size="small" :disabled="busy" @click="refreshExternal">Vérifier la dernière copie</ion-button>
+            <ion-button fill="clear" size="small" :disabled="busy" @click="verifyLatest">Vérifier la dernière copie</ion-button>
             <p v-if="externalStatus?.lastError" role="alert" style="color: var(--ion-color-danger)">{{ externalStatus.lastError }}</p>
             <ion-button expand="block" fill="outline" :disabled="busy" @click="configureExternal">
               {{ externalStatus?.configured ? 'Changer le dossier de sauvegarde' : 'Choisir un dossier et activer les copies automatiques' }}
@@ -38,7 +38,31 @@
         </ion-card-content>
       </ion-card>
 
-      <ion-card>
+      <ion-card v-if="isAndroid && externalStatus?.configured">
+        <ion-card-header>
+          <ion-card-title>Historique des sauvegardes externes</ion-card-title>
+          <ion-card-subtitle>{{ externalFiles.length }} fichier(s) dans le dossier · du plus récent au plus ancien</ion-card-subtitle>
+        </ion-card-header>
+        <ion-card-content>
+          <ion-button fill="clear" size="small" :disabled="busy" @click="refreshExternal">Actualiser</ion-button>
+          <p v-if="historyError" role="alert">{{ historyError }}</p>
+          <ion-list v-else-if="externalFiles.length">
+            <ion-item v-for="(file, index) in externalFiles.slice(0, historyLimit)" :key="file.id">
+              <ion-label class="ion-text-wrap">
+                <h2>{{ formatDate(new Date(externalBackupTime(file)).toISOString()) }}</h2>
+                <p v-if="index === 0"><strong>La plus récente</strong></p>
+                <p>{{ (file.size / 1024).toFixed(1) }} Ko · {{ file.name }}</p>
+              </ion-label>
+              <ion-button slot="end" fill="outline" :disabled="busy" @click="previewExternal(file.id)">Vérifier / restaurer</ion-button>
+            </ion-item>
+          </ion-list>
+          <p v-else>Aucun fichier de sauvegarde trouvé dans ce dossier.</p>
+          <ion-button v-if="externalFiles.length > historyLimit" expand="block" fill="clear" @click="historyLimit += 15">Voir plus</ion-button>
+          <p>Les fichiers ne sont vérifiés qu’à l’ouverture. Les anciennes copies sont conservées.</p>
+        </ion-card-content>
+      </ion-card>
+
+      <ion-card ref="restoreCard">
         <ion-card-header>
           <ion-card-title>Restaurer une sauvegarde</ion-card-title>
           <ion-card-subtitle>Choisir un fichier JSON précédemment exporté.</ion-card-subtitle>
@@ -111,7 +135,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
+import { ref, nextTick } from 'vue';
 import {
   IonPage, IonHeader, IonToolbar, IonTitle, IonButtons, IonBackButton, IonContent,
   IonCard, IonCardHeader, IonCardTitle, IonCardSubtitle, IonCardContent, IonButton, onIonViewWillEnter,
@@ -121,12 +145,16 @@ import {
   downloadOutline, cloudUploadOutline, shieldCheckmarkOutline, timeOutline,
   refreshOutline, informationCircleOutline
 } from 'ionicons/icons';
-import { backupService, type BackupDocument, type BackupValidation } from '@/services/backup.service';
-import { hasExternalBackup, type ExternalBackupStatus } from '@/services/external-backup';
+import { backupService, externalBackupTime, type BackupDocument, type BackupValidation } from '@/services/backup.service';
+import { hasExternalBackup, type ExternalBackupStatus, type ExternalBackupFile } from '@/services/external-backup';
 
 const busy = ref(false);
 const isAndroid = hasExternalBackup();
 const externalStatus = ref<ExternalBackupStatus | null>(null);
+const externalFiles = ref<ExternalBackupFile[]>([]);
+const historyError = ref('');
+const historyLimit = ref(15);
+const restoreCard = ref<any>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const pending = ref<{doc: BackupDocument; report: BackupValidation} | null>(null);
 const snapshots = ref<Array<BackupValidation & {id:string}>>([]);
@@ -135,7 +163,8 @@ const tableLabels = [
   {key:'fournisseurs',label:'Fournisseurs'},
   {key:'transport',label:'Transports'},
   {key:'commandes',label:'Commandes'},
-  {key:'commande_lignes',label:'Lignes de commande'}
+  {key:'commande_lignes',label:'Lignes de commande'},
+  {key:'categories',label:'Catégories'}
 ] as const;
 
 const formatDate = (value: string) => new Date(value).toLocaleString('fr-FR');
@@ -147,8 +176,32 @@ const notify = async (message: string, color: 'success'|'warning'|'danger' = 'su
 
 const refreshExternal = async () => {
   if (!isAndroid) return;
-  try { externalStatus.value = await backupService.getExternalStatus(); }
-  catch { await notify('Impossible de vérifier les sauvegardes externes.', 'warning'); }
+  try {
+    externalStatus.value = await backupService.getExternalStatus();
+    externalFiles.value = await backupService.listExternalBackups();
+    historyError.value = '';
+  } catch { historyError.value = 'Impossible de lire les sauvegardes externes. Actualisez ou choisissez à nouveau le dossier.'; }
+};
+
+const previewExternal = async (id: string) => {
+  busy.value = true;
+  pending.value = null;
+  try {
+    pending.value = await backupService.readExternalBackup(id);
+    await nextTick();
+    restoreCard.value?.$el?.scrollIntoView({behavior:'smooth',block:'start'});
+    await notify('Fichier vérifié. Contrôlez les quantités avant de restaurer.');
+  } catch (error) {
+    await notify(error instanceof Error ? error.message : 'Fichier inaccessible ou invalide.', 'danger');
+  } finally { busy.value = false; }
+};
+
+const verifyLatest = async () => {
+  await refreshExternal();
+  if (historyError.value) { await notify(historyError.value, 'warning'); return; }
+  const file = externalFiles.value[0];
+  if (!file) { await notify('Aucune copie externe trouvée.', 'warning'); return; }
+  await previewExternal(file.id);
 };
 
 const configureExternal = async () => {
@@ -213,7 +266,7 @@ const confirmRestore = async () => {
   if (!pending.value) return;
   const alert = await alertController.create({
     header: 'Confirmer la restauration',
-    message: 'Toutes les données actuelles seront remplacées par celles de cette sauvegarde. Une copie de sécurité locale sera créée avant l’opération. Voulez-vous continuer ?',
+    message: (Object.entries(pending.value.report.counts).filter(([key]) => key !== 'categories').every(([, count]) => count === 0) ? 'Attention : cette sauvegarde ne contient aucune donnée métier. ' : '') + 'Toutes les données actuelles seront remplacées. Une copie de sécurité sera créée avant l’opération. Voulez-vous continuer ?',
     buttons: [
       {text:'Annuler',role:'cancel'},
       {text:'Restaurer',role:'destructive',handler:()=>{ void performRestore(); }}
@@ -238,7 +291,7 @@ const performRestore = async () => {
 
 const confirmSnapshotRestore = async (id: string) => {
   const snapshot = snapshots.value.find(item => item.id === id);
-  const empty = snapshot && totalRows(snapshot.counts) === 0;
+  const empty = snapshot && Object.entries(snapshot.counts).filter(([key]) => key !== 'categories').every(([, count]) => count === 0);
   const alert = await alertController.create({
     header: 'Restaurer cette copie ?',
     message: empty ? 'Attention : cette copie contient 0 enregistrement. La restaurer videra les données actuelles. Une copie de sécurité sera créée avant la restauration.' : 'Les données actuelles seront remplacées. Une copie de sécurité sera créée avant la restauration.',

@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   chooseFolder: vi.fn(),
   writeBackup: vi.fn(),
   disable: vi.fn(),
+  listBackups: vi.fn(), readBackup: vi.fn(),
   exportTables: vi.fn()
 }));
 
@@ -17,7 +18,8 @@ vi.mock('../../src/services/external-backup', () => ({
     getStatus: mocks.getStatus,
     chooseFolder: mocks.chooseFolder,
     writeBackup: mocks.writeBackup,
-    disable: mocks.disable
+    disable: mocks.disable,
+    listBackups: mocks.listBackups, readBackup: mocks.readBackup
   }
 }));
 vi.mock('../../src/services/database.service', () => ({
@@ -28,7 +30,7 @@ const configured = {
   configured: true, folder: 'Afriki Achats', lastSavedAt: '',
   lastFile: '', lastDataHash: '', lastError: ''
 };
-const emptyTables = {articles: [], fournisseurs: [], transport: [], commandes: [], commande_lignes: []};
+const emptyTables = {articles: [], fournisseurs: [], transport: [], commandes: [], commande_lignes: [], categories: []};
 const populated = {...emptyTables, fournisseurs: [{id: 'F1', nom: 'TEST'}]};
 
 beforeEach(() => {
@@ -40,6 +42,8 @@ beforeEach(() => {
     ...configured, lastSavedAt: input.createdAt, lastFile: input.filename, lastDataHash: input.dataHash
   }));
   mocks.disable.mockReset();
+  mocks.listBackups.mockReset();
+  mocks.readBackup.mockReset();
   mocks.exportTables.mockReset().mockResolvedValue({storage: 'sqlite', tables: populated});
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
@@ -53,6 +57,26 @@ describe('Sauvegarde externe Android', () => {
     expect(sent.filename).toMatch(/^afriki-achats-backup-.*\.json$/);
     expect(JSON.parse(sent.content)).toEqual(doc);
     expect(sent.dataHash).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it('trie l’historique selon la date de création du nom, même si les fichiers ont été copiés', async () => {
+    const old = {id:'old',name:'afriki-achats-backup-2026-12-26T15-00-00-000Z.json',modifiedAt:999,size:1};
+    const recent = {id:'recent',name:'afriki-achats-backup-2026-12-27T15-00-00-000Z.json',modifiedAt:10,size:1};
+    mocks.listBackups.mockResolvedValue({files:[old,recent]});
+    const service=new BackupService();
+    expect(await service.listExternalBackups()).toEqual([recent,old]);
+  });
+
+  it('relit et vérifie la sauvegarde choisie avant de l’utiliser', async () => {
+    const service=new BackupService();
+    const doc=await service.createBackup();
+    mocks.readBackup.mockResolvedValue({content:JSON.stringify(doc)});
+    const result=await service.readExternalBackup('selected');
+    expect(result.report.valid).toBe(true);
+    expect(mocks.readBackup).toHaveBeenCalledWith({id:'selected'});
+    doc.tables.fournisseurs[0].nom='altéré';
+    mocks.readBackup.mockResolvedValue({content:JSON.stringify(doc)});
+    await expect(service.readExternalBackup('selected')).rejects.toThrow('SHA-256');
   });
 
   it('arrête l’export si le choix du dossier est annulé', async () => {

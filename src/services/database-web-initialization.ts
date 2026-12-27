@@ -1,3 +1,4 @@
+import { initialCategories } from './categories';
 import { TABLE_NAMES } from './database-schema';
 import { DatabaseInitializationError, type InitializationReport } from './database-initialization';
 import { recoverWebTransaction } from './database-web-transaction';
@@ -21,9 +22,11 @@ export function initializeWebStorage(storage: Storage): InitializationReport {
     for (const {name} of missing) {
       // Ne jamais écraser une collection apparue entre-temps dans un autre onglet.
       if (storage.getItem(name) !== null) throw new Error('Le stockage a changé pendant son initialisation. Rechargez l’application.');
-      storage.setItem(name, '[]');
-      if (storage.getItem(name) !== '[]') throw new Error('Initialisation locale non persistée.');
+      const value = name === 'categories' ? JSON.stringify(initialCategories(JSON.parse(storage.getItem('articles') ?? '[]'))) : '[]';
+      storage.setItem(name, value);
+      if (storage.getItem(name) !== value) throw new Error('Initialisation locale non persistée.');
     }
+    counts.categories = JSON.parse(storage.getItem('categories') ?? '[]').length;
     return {storage: 'localStorage', kind: missing.length === existing.length ? 'new' : missing.length ? 'partial' : 'historical',
       version: null, counts};
   } catch (error) {

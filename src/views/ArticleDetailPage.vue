@@ -130,13 +130,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   IonPage, IonHeader, IonToolbar, IonTitle, IonContent, IonButtons,
   IonBackButton, IonButton, IonIcon, IonCard, IonCardHeader, IonCardTitle,
   IonCardSubtitle, IonCardContent, IonList, IonItem, IonLabel, IonBadge,
-  IonSpinner, alertController, toastController
+  IonSpinner, onIonViewWillEnter, alertController, toastController
 } from '@ionic/vue';
 import {
   createOutline, trashOutline, imageOutline, arrowForwardOutline
@@ -182,6 +182,7 @@ const formatDate = (dateStr: string) => {
 
 const loadArticle = async () => {
   const id = route.params.id as string;
+  photos.value = []; fournisseur.value = null;
   const articles = await DatabaseService.getArticles();
   article.value = articles.find((a: any) => a.id === id);
 
@@ -223,7 +224,11 @@ const confirmDelete = async () => {
         text: 'Supprimer',
         role: 'destructive',
         handler: async () => {
-          await DatabaseService.deleteArticle(article.value.id);
+          try { await DatabaseService.deleteArticle(article.value.id); }
+          catch (error) {
+            const warning = await toastController.create({message:error instanceof Error ? error.message : 'Suppression impossible.',duration:3500,color:'warning'});
+            await warning.present(); return;
+          }
           const toast = await toastController.create({
             message: 'Article supprimé',
             duration: 2000,
@@ -238,9 +243,7 @@ const confirmDelete = async () => {
   await alert.present();
 };
 
-onMounted(() => {
-  loadArticle();
-});
+onIonViewWillEnter(loadArticle);
 </script>
 
 <style scoped>

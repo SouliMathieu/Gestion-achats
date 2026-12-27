@@ -35,6 +35,7 @@
               <p>{{ fournisseur.type }} • {{ fournisseur.ville }}, {{ fournisseur.pays }}</p>
               <p v-if="fournisseur.telephone">📞 {{ fournisseur.telephone }}</p>
             </ion-label>
+            <ion-button slot="end" fill="clear" aria-label="Ouvrir Google Maps" @click.stop="showMaps(fournisseur)"><ion-icon slot="icon-only" :icon="mapOutline" /></ion-button>
           </ion-item>
 
           <ion-item-options side="end">
@@ -129,12 +130,16 @@
               <ion-input
                 label="Localisation (Google Maps)"
                 label-placement="stacked"
-                type="url"
+                type="text"
                 v-model="formData.localisation"
-                placeholder="https://maps.google.com/..."
+                placeholder="Lien de partage ou latitude, longitude"
               ></ion-input>
             </ion-item>
 
+            <ion-item lines="none">
+              <ion-label class="ion-text-wrap">Dans Google Maps, utilisez Partager puis Copier le lien pour enregistrer la position exacte.</ion-label>
+              <ion-button slot="end" fill="outline" type="button" @click="showMaps(formData)">Tester</ion-button>
+            </ion-item>
             <ion-item>
               <ion-input
                 label="Téléphone / WhatsApp"
@@ -184,7 +189,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue';
+import { ref, computed } from 'vue';
 import { onIonViewWillEnter } from '@ionic/vue';
 import { useRouter } from 'vue-router';
 import {
@@ -195,8 +200,9 @@ import {
   IonRefresherContent, alertController, toastController
 } from '@ionic/vue';
 import {
-  addOutline, createOutline, trashOutline, storefrontOutline
+  addOutline, createOutline, trashOutline, storefrontOutline, mapOutline
 } from 'ionicons/icons';
+import { supplierMapsDestination, openSupplierMaps } from '@/services/supplier-maps';
 import DatabaseService from '@/services/database.service';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -240,8 +246,7 @@ const handleSearch = () => {
 };
 
 const handleRefresh = async (event: any) => {
-  await loadFournisseurs();
-  event.target.complete();
+  try { await loadFournisseurs(); } finally { event.target.complete(); }
 };
 
 // Ferme le tiroir de glissement (ion-item-sliding) avant toute action ;
@@ -297,8 +302,16 @@ const resetForm = () => {
   };
 };
 
+const showMaps = async (supplier: any) => {
+  try { await openSupplierMaps(supplier); }
+  catch (error) {
+    const toast = await toastController.create({message:error instanceof Error ? error.message : 'Impossible d’ouvrir Maps.',color:'warning',duration:3500});
+    await toast.present();
+  }
+};
 const saveFournisseur = async () => {
   try {
+    if (formData.value.localisation.trim()) supplierMapsDestination(formData.value);
     const fournisseurData = {
       id: editingFournisseur.value?.id || uuidv4(),
       nom: formData.value.nom,
@@ -333,7 +346,7 @@ const saveFournisseur = async () => {
   } catch (error) {
     console.error('Erreur sauvegarde:', error);
     const toast = await toastController.create({
-      message: 'Erreur lors de l\'enregistrement',
+      message: error instanceof Error ? error.message : 'Erreur lors de l\'enregistrement',
       duration: 2000,
       color: 'danger'
     });
@@ -382,22 +395,14 @@ const viewFournisseur = (id: string) => {
   router.push(`/fournisseurs/${id}`);
 };
 
-onMounted(async () => {
+onIonViewWillEnter(async () => {
   await loadFournisseurs();
-});
-
-onIonViewWillEnter(() => {
-  const fournisseurToEditStr = sessionStorage.getItem('editingFournisseur');
-  if (fournisseurToEditStr) {
+  const pending = sessionStorage.getItem('editingFournisseur');
+  if (pending) {
     sessionStorage.removeItem('editingFournisseur');
-    const fournisseurData = JSON.parse(fournisseurToEditStr);
-    
-    setTimeout(() => {
-      const fournisseurToEdit = fournisseurs.value.find(f => f.id === fournisseurData.id);
-      if (fournisseurToEdit) {
-        editFournisseur(fournisseurToEdit);
-      }
-    }, 200);
+    const record = JSON.parse(pending);
+    const item = fournisseurs.value.find(row => row.id === record.id);
+    if (item) editFournisseur(item);
   }
 });
 </script>

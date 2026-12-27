@@ -2,6 +2,8 @@ import { createRequire } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { SQLiteDBConnection } from '@capacitor-community/sqlite';
+import { initialCategories } from '../../src/services/categories';
+import { CURRENT_SCHEMA } from '../../src/services/database-schema';
 import type { NativeConnections } from '../../src/services/database-sqlite-support';
 
 // Adaptateur de contrat pour tester le vrai moteur SQLite fourni par Node 24.
@@ -133,6 +135,12 @@ export function seed(directory: string, version = 0) {
   db.exec(`INSERT INTO articles SELECT 'TEST-ARTICLE-NULL', nom, categorie, NULL, NULL, NULL, 0,
     'FCFA', fournisseur_id, NULL, statut, 'TEST-notes avec apostrophe '' et retour', date_creation, date_modification
     FROM articles WHERE id='TEST-ARTICLE';`);
+  if (version === 3) {
+    db.exec(CURRENT_SCHEMA.categories);
+    for (const row of initialCategories(db.prepare('SELECT categorie FROM articles').all())) {
+      db.prepare('INSERT INTO categories VALUES (?,?)').run(row.id,row.nom);
+    }
+  }
   db.exec(`PRAGMA user_version = ${version};`);
   db.close();
 }

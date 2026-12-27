@@ -32,7 +32,7 @@ describe('Initialisation native sur un vrai moteur SQLite, données TEST uniquem
   });
 
   it.each([false, true])('réutilise une connexion enregistrée, déjà ouverte=%s', async opened => {
-    const {service, harness} = setup(2);
+    const {service, harness} = setup(3);
     const db = await harness.api.createConnection(DATABASE_NAME, false, 'no-encryption', 1, false);
     if (opened) await db.open();
     const report = await service.initDatabase();
@@ -43,7 +43,7 @@ describe('Initialisation native sur un vrai moteur SQLite, données TEST uniquem
   });
 
   it('rouvre une base restaurée après rechargement de la WebView malgré une connexion native orpheline', async () => {
-    const {service, harness, directory} = setup(2);
+    const {service, harness, directory} = setup(3);
     await service.initDatabase();
     const backup = await service.exportBackupTables();
     await service.replaceBackupTables(backup.tables);
@@ -56,7 +56,7 @@ describe('Initialisation native sur un vrai moteur SQLite, données TEST uniquem
 
     const restarted = new DatabaseService({sqlite: harness.api, platform: 'android'});
     const eventStart = harness.events.length;
-    expect(await restarted.initDatabase()).toMatchObject({kind: 'current', version: 2});
+    expect(await restarted.initDatabase()).toMatchObject({kind: 'current', version: 3});
     expect(harness.connections.get(DATABASE_NAME + false)).not.toBe(orphan);
     expect(rawSnapshot(directory)).toEqual(beforeReload);
     expect((await restarted.getCommandeById('TEST-COMMANDE'))?.id).toBe('TEST-COMMANDE');
@@ -64,7 +64,7 @@ describe('Initialisation native sur un vrai moteur SQLite, données TEST uniquem
   });
 
   it('ne tente aucune ouverture ni écriture si la synchronisation des connexions échoue', async () => {
-    const {service, harness, directory} = setup(2);
+    const {service, harness, directory} = setup(3);
     const before = rawSnapshot(directory);
     vi.spyOn(harness.api, 'checkConnectionsConsistency').mockRejectedValue(new Error('TEST synchronisation impossible'));
     await expect(service.initDatabase()).rejects.toMatchObject({code: 'INITIALIZATION'});
@@ -75,9 +75,9 @@ describe('Initialisation native sur un vrai moteur SQLite, données TEST uniquem
   it('crée une base réellement absente et vérifie ses cinq tables en version 1', async () => {
     const {service, directory} = setup();
     const report = await service.initDatabase();
-    expect(report).toMatchObject({kind: 'new', version: 2});
-    expect(Object.values(report.counts)).toEqual([0, 0, 0, 0, 0]);
-    expect(Object.keys(rawSnapshot(directory).data)).toHaveLength(5);
+    expect(report).toMatchObject({kind: 'new', version: 3});
+    expect(Object.values(report.counts)).toEqual([0, 0, 0, 0, 0, 4]);
+    expect(Object.keys(rawSnapshot(directory).data)).toHaveLength(6);
   });
 
   it('force synchronous FULL avant la transaction lorsque SQLite démarre en NORMAL', async () => {
@@ -102,10 +102,10 @@ describe('Initialisation native sur un vrai moteur SQLite, données TEST uniquem
     const {service, directory, harness} = setup(0);
     const before = rawSnapshot(directory);
     const report = await service.initDatabase();
-    expect(report).toMatchObject({kind: 'historical', version: 2});
+    expect(report).toMatchObject({kind: 'historical', version: 3});
     expect(report.protectionId).toBeTruthy();
     const migrated = rawSnapshot(directory);
-    expect(migrated.version).toBe(2);
+    expect(migrated.version).toBe(3);
     expect(migrated.data.articles).toEqual(before.data.articles);
     expect(migrated.data.fournisseurs).toEqual(before.data.fournisseurs);
     expect(migrated.data.transport).toEqual(before.data.transport);
@@ -157,9 +157,9 @@ describe('Initialisation native sur un vrai moteur SQLite, données TEST uniquem
     db.close();
 
     const report = await service.initDatabase();
-    expect(report).toMatchObject({kind: 'empty-existing', version: 2});
-    expect(Object.values(report.counts)).toEqual([0, 0, 0, 0, 0]);
-    expect(Object.keys(rawSnapshot(directory).data).sort()).toEqual(['android_metadata', 'articles', 'commande_lignes', 'commandes', 'fournisseurs', 'transport']);
+    expect(report).toMatchObject({kind: 'empty-existing', version: 3});
+    expect(Object.values(report.counts)).toEqual([0, 0, 0, 0, 0, 4]);
+    expect(Object.keys(rawSnapshot(directory).data).sort()).toEqual(['android_metadata', 'articles', 'categories', 'commande_lignes', 'commandes', 'fournisseurs', 'transport']);
     expect(rawSnapshot(directory).data.android_metadata).toEqual([{locale: 'fr_FR'}]);
     expect(harness.events.some(e => e.name === PROTECTION_DATABASE)).toBe(false);
   });
@@ -173,8 +173,8 @@ describe('Initialisation native sur un vrai moteur SQLite, données TEST uniquem
     const service = new DatabaseService({sqlite: harness.api, platform: 'android'});
 
     const report = await service.initDatabase();
-    expect(report).toMatchObject({kind: 'empty-existing', version: 2});
-    expect(Object.values(report.counts)).toEqual([0, 0, 0, 0, 0]);
+    expect(report).toMatchObject({kind: 'empty-existing', version: 3});
+    expect(Object.values(report.counts)).toEqual([0, 0, 0, 0, 0, 4]);
     expect(harness.events.some(e => e.name === PROTECTION_DATABASE)).toBe(false);
   });
 
@@ -200,9 +200,9 @@ describe('Initialisation native sur un vrai moteur SQLite, données TEST uniquem
     expect(rawSnapshot(directory)).toEqual(before);
 
     const report = await service.confirmEmptyDatabaseInitialization();
-    expect(report).toMatchObject({kind: 'partial-empty', version: 2});
-    expect(Object.values(report.counts)).toEqual([0, 0, 0, 0, 0]);
-    expect(Object.keys(rawSnapshot(directory).data).sort()).toEqual(['articles', 'commande_lignes', 'commandes', 'fournisseurs', 'transport']);
+    expect(report).toMatchObject({kind: 'partial-empty', version: 3});
+    expect(Object.values(report.counts)).toEqual([0, 0, 0, 0, 0, 4]);
+    expect(Object.keys(rawSnapshot(directory).data).sort()).toEqual(['articles', 'categories', 'commande_lignes', 'commandes', 'fournisseurs', 'transport']);
     expect(rawSnapshot(directory).data.transport).toEqual(before.data.transport);
     expect(rawSnapshot(directory).data.fournisseurs).toEqual(before.data.fournisseurs);
   });
@@ -222,7 +222,7 @@ describe('Initialisation native sur un vrai moteur SQLite, données TEST uniquem
     await expect(service.initDatabase()).rejects.toMatchObject({code: 'EMPTY_DATABASE_CONFIRMATION'});
     expect(rawSnapshot(directory)).toEqual(before);
     const report = await service.confirmEmptyDatabaseInitialization();
-    expect(report.version).toBe(2);
+    expect(report.version).toBe(3);
     expect(rawSnapshot(directory).data.transport).toEqual(before.data.transport);
     expect(rawSnapshot(directory).data.fournisseurs).toEqual(before.data.fournisseurs);
     expect(rawSnapshot(directory).data.articles).toEqual([]);

@@ -10,7 +10,11 @@ export interface ExternalBackupStatus {
   lastError: string;
 }
 
+export interface ExternalBackupFile { id: string; name: string; modifiedAt: number; size: number }
+
 interface ExternalBackupPlugin {
+  listBackups(): Promise<{files: ExternalBackupFile[]}>;
+  readBackup(options: {id: string}): Promise<{content: string}>;
   getStatus(): Promise<ExternalBackupStatus>;
   chooseFolder(): Promise<ExternalBackupStatus & { cancelled: boolean }>;
   disable(): Promise<ExternalBackupStatus>;

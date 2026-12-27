@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DatabaseService } from '../../src/services/database.service';
+import { initialCategories } from '../../src/services/categories';
 import { TABLE_NAMES } from '../../src/services/database-schema';
 
 afterEach(() => { localStorage.clear(); vi.restoreAllMocks(); });
@@ -11,7 +12,7 @@ describe('Initialisation Web/Electron avec données synthétiques', () => {
     const first = db.initDatabase();
     expect(db.initDatabase()).toBe(first);
     expect((await first).kind).toBe('new');
-    for (const name of TABLE_NAMES) expect(localStorage.getItem(name)).toBe('[]');
+    for (const name of TABLE_NAMES) expect(localStorage.getItem(name)).toBe(name === 'categories' ? JSON.stringify(initialCategories([])) : '[]');
   });
   it('récupère un journal interrompu avant de rendre les collections accessibles', async () => {
     localStorage.setItem('commandes', '[]');
@@ -43,7 +44,7 @@ describe('Initialisation Web/Electron avec données synthétiques', () => {
     localStorage.setItem('articles', raw);
     expect((await service().initDatabase()).kind).toBe('partial');
     expect(localStorage.getItem('articles')).toBe(raw);
-    for (const name of TABLE_NAMES.filter(n => n !== 'articles')) expect(localStorage.getItem(name)).toBe('[]');
+    for (const name of TABLE_NAMES.filter(n => n !== 'articles')) expect(localStorage.getItem(name)).toBe(name === 'categories' ? JSON.stringify(initialCategories([])) : '[]');
   });
   it.each(['', '{"inconnu":1}', 'null', '[null]', '["TEST"]'])('refuse une collection non reconnue (%s) avant toute écriture', async raw => {
     localStorage.setItem('commandes', raw);

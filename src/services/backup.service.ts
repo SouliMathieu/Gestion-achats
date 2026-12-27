@@ -1,11 +1,12 @@
 import { Capacitor } from '@capacitor/core';
 import DatabaseService from './database.service';
 import { onNativeDataChanged } from './database-events';
-import { externalBackup, hasExternalBackup, type ExternalBackupStatus } from './external-backup';
-import { TABLE_NAMES, CURRENT_SCHEMA, type TableName } from './database-schema';
+import { externalBackup, hasExternalBackup, type ExternalBackupStatus, type ExternalBackupFile } from './external-backup';
+import { initialCategories } from './categories';
+import { TABLE_NAMES, LEGACY_TABLE_NAMES, CURRENT_SCHEMA, type TableName } from './database-schema';
 
 export const BACKUP_FORMAT = 'afriki-achats-backup';
-export const BACKUP_FORMAT_VERSION = 2;
+export const BACKUP_FORMAT_VERSION = 3;
 const SNAPSHOT_DB = 'afriki-achats-backup-store';
 const SNAPSHOT_STORE = 'snapshots';
 const MAX_SNAPSHOTS = 10;
@@ -84,11 +85,12 @@ function adaptRowsForSqlite(tables: Record<TableName, any[]>): Record<TableName,
   return adapted;
 }
 
-function validateRows(tables: Record<TableName, any[]>): Record<TableName, any[]> {
+function validateRows(tables: Record<TableName, any[]>, version = BACKUP_FORMAT_VERSION): Record<TableName, any[]> {
   if (!tables || typeof tables !== 'object' || Array.isArray(tables)) throw new Error('Le bloc de données de la sauvegarde est invalide.');
   const keys = Object.keys(tables).sort();
-  if (stable(keys) !== stable([...TABLE_NAMES].sort())) throw new Error('La sauvegarde ne contient pas exactement les cinq collections attendues.');
-  for (const table of TABLE_NAMES) {
+  const expected: TableName[] = version < 3 ? LEGACY_TABLE_NAMES : TABLE_NAMES;
+  if (stable(keys) !== stable([...expected].sort())) throw new Error('La sauvegarde ne contient pas exactement les collections attendues pour sa version.');
+  for (const table of expected) {
     if (!Array.isArray(tables[table])) throw new Error('Collection invalide : ' + table + '.');
     const seenIds = new Set<string>();
     for (const [index, row] of tables[table].entries()) {
@@ -113,6 +115,13 @@ function validateRows(tables: Record<TableName, any[]>): Record<TableName, any[]
         };
         validateJsonValue(value, table + '.' + key);
       }
+    }
+  }
+  if (version >= 3) {
+    const names = new Set<string>();
+    for (const row of tables.categories) {
+      if (typeof row.nom !== 'string' || !row.nom.trim() || names.has(row.nom)) throw new Error('Catalogue de catégories invalide.');
+      names.add(row.nom);
     }
   }
   const ids = (table: TableName) => new Set(tables[table].map(row => row.id));
@@ -182,6 +191,13 @@ async function snapshotList(db?: IDBDatabase): Promise<Array<{id:string;doc:Back
   } finally { if (own) handle.close(); }
 }
 
+// Names embed UTC creation time; file modification dates can change on copying.
+export function externalBackupTime(file: ExternalBackupFile): number {
+  const match = file.name.match(/^afriki-achats-backup-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z/);
+  const date = match ? Date.parse(match[1] + 'T' + match[2] + ':' + match[3] + ':' + match[4] + '.' + match[5] + 'Z') : NaN;
+  return Number.isFinite(date) ? date : file.modifiedAt;
+}
+
 export class BackupService {
   private externalDelay: ReturnType<typeof setTimeout> | undefined;
   private externalQueue: Promise<unknown> = Promise.resolve();
@@ -190,6 +206,18 @@ export class BackupService {
   async getExternalStatus(): Promise<ExternalBackupStatus> {
     const status = await externalBackup.getStatus();
     return {...status, lastError: this.externalError || status.lastError};
+  }
+
+  async listExternalBackups(): Promise<ExternalBackupFile[]> {
+    if (!hasExternalBackup() || !(await externalBackup.getStatus()).configured) return [];
+    const {files} = await externalBackup.listBackups();
+    return [...files].sort((a,b) => externalBackupTime(b) - externalBackupTime(a) || b.name.localeCompare(a.name));
+  }
+
+  async readExternalBackup(id: string): Promise<{doc: BackupDocument; report: BackupValidation}> {
+    const {content} = await externalBackup.readBackup({id});
+    if (new Blob([content]).size > MAX_BACKUP_BYTES) throw new Error('Le fichier dépasse 50 Mo.');
+    return this.validateBackup(JSON.parse(content));
   }
 
   async selectExternalFolder(): Promise<boolean> {
@@ -214,7 +242,7 @@ export class BackupService {
     }
     // Ne crée pas automatiquement une copie vide qui pourrait être prise pour
     // la dernière sauvegarde utile. Les anciens fichiers ne sont jamais effacés.
-    if (automatic && TABLE_NAMES.every(table => doc.tables[table].length === 0)) return 'skipped';
+    if (automatic && LEGACY_TABLE_NAMES.every(table => doc.tables[table].length === 0) && (doc.tables.categories.length === 0 || stable([...doc.tables.categories].sort((a,b)=>a.id.localeCompare(b.id))) === stable(initialCategories([]).sort((a,b)=>a.id.localeCompare(b.id))))) return 'skipped';
     const dataHash = await sha256(stable(doc.tables));
     if (automatic && status.lastSavedAt.slice(0, 10) === doc.createdAt.slice(0, 10) &&
         status.lastDataHash === dataHash) return 'skipped';
@@ -269,7 +297,7 @@ export class BackupService {
       app: 'Afriki Achats',
       createdAt: new Date().toISOString(),
       sourceStorage: exported.storage,
-      schemaVersion: 2,
+      schemaVersion: BACKUP_FORMAT_VERSION,
       tables
     };
     const doc: BackupDocument = {...payload, sha256: await sha256(stable(payload))};
@@ -280,14 +308,19 @@ export class BackupService {
   async validateBackup(input:unknown):Promise<{doc:BackupDocument;report:BackupValidation}>{
     if(!input||typeof input!=='object'||Array.isArray(input))throw new Error('Fichier de sauvegarde invalide.');
     const doc=input as BackupDocument;
-    if(doc.format!==BACKUP_FORMAT||![1,2].includes(doc.formatVersion)||doc.schemaVersion!==doc.formatVersion)throw new Error('Format ou version de sauvegarde non compatible.');
+    if(doc.format!==BACKUP_FORMAT||![1,2,3].includes(doc.formatVersion)||doc.schemaVersion!==doc.formatVersion)throw new Error('Format ou version de sauvegarde non compatible.');
     if(typeof doc.createdAt!=='string'||!Number.isFinite(Date.parse(doc.createdAt)))throw new Error('Date de sauvegarde invalide.');
     if(!['sqlite','localStorage'].includes(doc.sourceStorage))throw new Error('Origine de sauvegarde inconnue.');
     if(typeof doc.sha256!=='string'||!/^[a-f0-9]{64}$/.test(doc.sha256))throw new Error('Empreinte de sauvegarde invalide.');
-    let tables=validateRows(doc.tables);
+    let tables=validateRows(doc.tables,doc.formatVersion);
     if(await sha256(payloadOf(doc))!==doc.sha256)throw new Error('L’empreinte SHA-256 ne correspond pas. Le fichier est altéré ou incomplet.');
     let validated:BackupDocument={...doc,tables};
-    if(doc.formatVersion===1){tables={...tables,commandes:tables.commandes.map((o:any)=>({...o,archivee:false,date_archivage:null}))};validated={...doc,formatVersion:2,schemaVersion:2,tables,sha256:''};validated.sha256=await sha256(payloadOf(validated));}
+    if(doc.formatVersion===1) tables={...tables,commandes:tables.commandes.map((o:any)=>({...o,archivee:false,date_archivage:null}))};
+    if(doc.formatVersion<3){
+      tables={...tables,categories:initialCategories(tables.articles)};
+      validated={...doc,formatVersion:3,schemaVersion:3,tables,sha256:''};
+      validated.sha256=await sha256(payloadOf(validated));
+    }
     return{doc:validated,report:{valid:true,createdAt:doc.createdAt,counts:Object.fromEntries(TABLE_NAMES.map(t=>[t,tables[t].length])) as Record<TableName,number>,sourceStorage:doc.sourceStorage}};
   }
 
@@ -321,6 +354,10 @@ export class BackupService {
     const {doc, report} = await this.validateBackup(input);
     const safety = await this.createBackup();
     await snapshotPut(safety);
+    if (hasExternalBackup() && (await externalBackup.getStatus()).configured) {
+      // Do not replace existing data unless the independent safety copy was confirmed.
+      await this.runExternal(() => this.writeExternal(safety, false));
+    }
     const isWeb = Capacitor.getPlatform() === 'web';
     const target = isWeb ? doc.tables : adaptRowsForSqlite(doc.tables);
     await DatabaseService.replaceBackupTables(target);

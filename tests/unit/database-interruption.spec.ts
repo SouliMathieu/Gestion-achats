@@ -24,7 +24,7 @@ describe('Interruption réelle du processus pendant une migration SQLite', () =>
       expect(child.signal, child.stderr).toBe('SIGKILL');
       const interrupted = rawSnapshot(directory);
       if (point === 'after-commit') {
-        expect(interrupted.version).toBe(2);
+        expect(interrupted.version).toBe(3);
         expect(interrupted.data.articles).toEqual(before.data.articles);
         expect(interrupted.data.fournisseurs).toEqual(before.data.fournisseurs);
         expect(interrupted.data.transport).toEqual(before.data.transport);
@@ -42,9 +42,9 @@ describe('Interruption réelle du processus pendant une migration SQLite', () =>
       }
       try {
         const report = (await initializeNativeDatabase(harness.api)).report;
-        expect(report.version).toBe(2);
+        expect(report.version).toBe(3);
         const recovered = rawSnapshot(directory);
-        expect(recovered.version).toBe(2);
+        expect(recovered.version).toBe(3);
         expect(recovered.data.articles).toEqual(before.data.articles);
         expect(recovered.data.fournisseurs).toEqual(before.data.fournisseurs);
         expect(recovered.data.transport).toEqual(before.data.transport);
@@ -67,8 +67,8 @@ describe('Interruption réelle du processus pendant une migration SQLite', () =>
     db.close();
     try {
       const initialized = await initializeNativeDatabase(harness.api);
-      expect(initialized.report).toMatchObject({kind: 'empty-existing', version: 2});
-      expect(Object.values(initialized.report.counts)).toEqual([0, 0, 0, 0, 0]);
+      expect(initialized.report).toMatchObject({kind: 'empty-existing', version: 3});
+      expect(Object.values(initialized.report.counts)).toEqual([0, 0, 0, 0, 0, 4]);
       expect(rawSnapshot(directory).data).toHaveProperty('articles');
       expect(rawSnapshot(directory).data).toHaveProperty('fournisseurs');
       expect(rawSnapshot(directory).data).toHaveProperty('transport');
